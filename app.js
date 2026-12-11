@@ -8348,11 +8348,11 @@
     const names = getExportFileNames(state.fileName);
 
     if (hasReticle && hasHud) {
-      btn.title = `Save Both .blk (Ctrl+S) • Auto-saves ${names.reticleFile} (all_tanks) & ${names.presetFile} (tank_sight_presets)`;
+      btn.title = `Save Both .blk (Ctrl+S) — Auto-saves ${names.reticleFile} (all_tanks) & ${names.presetFile} (tank_sight_presets)`;
     } else if (hasReticle) {
-      btn.title = `Save Reticle .blk (Ctrl+S) • Saves ${names.reticleFile} (UserSights/all_tanks)`;
+      btn.title = `Save Reticle .blk (Ctrl+S) — Saves ${names.reticleFile} (UserSights/all_tanks)`;
     } else if (hasHud) {
-      btn.title = `Save HUD Preset .blk (Ctrl+S) • Saves ${names.presetFile} (UserSights/tank_sight_presets)`;
+      btn.title = `Save HUD Preset .blk (Ctrl+S) — Saves ${names.presetFile} (UserSights/tank_sight_presets)`;
     } else {
       btn.title = 'Save .blk (Ctrl+S)';
     }
@@ -8498,18 +8498,18 @@
 
   function updateToolHint() {
     const hints = {
-      select: 'Click or drag marquee to select • Shift+Click multi-select • Drag handles to scale/rotate • Arrow keys nudge • Ctrl+C/V copy/paste',
-      line: 'Click-drag or click two points to draw a line • Hold Shift to snap 15° angles',
-      polyline: 'Click vertices • Backspace/Right-Click undoes last point • Double-click or Enter to finish',
-      spline: 'Click control points • Click orange start dot to close loop • Backspace/Right-Click undoes last point • Double-click or Enter to finish',
-      freehand: 'Click & drag to draw freely • Adjust Stabilizer & Taper Ends in Tool Options',
-      polygon: 'Click 3+ vertices to create filled quads/polygons • Backspace/Right-Click undoes last point • Click orange start dot, double-click, or Enter to fill',
-      rect: 'Click & drag to draw a rectangle • Hold Shift for a perfect square',
-      circle: 'Click center and drag radius • Supports Native WT Circle, Segmented Lines, or Filled Quads',
-      shape: 'Click center and drag radius to stamp Aiming Chevron (^), Star, Regular N-Gon, or Tactical Cross • Hold Shift to rotate',
+      select: 'Click or drag to select, Shift+Click multi-select, drag handles to scale or rotate, arrow keys nudge, Ctrl+C/V copy/paste',
+      line: 'Click-drag or click two points to draw a line — Hold Shift to snap 15° angles',
+      polyline: 'Click vertices — Backspace or Right-Click undoes last point, double-click or Enter to finish',
+      spline: 'Click control points, click orange start dot to close loop — Backspace or Right-Click undoes, double-click or Enter to finish',
+      freehand: 'Click & drag to draw freely — Adjust Stabilizer and Taper Ends in Tool Options',
+      polygon: 'Click 3+ vertices to create filled quads — Backspace or Right-Click undoes, click orange dot, double-click, or Enter to fill',
+      rect: 'Click & drag to draw a rectangle — Hold Shift for a perfect square',
+      circle: 'Click center and drag radius — Supports Native WT Circle, Segmented Lines, or Filled Quads',
+      shape: 'Click center and drag radius to stamp Chevron, Star, N-Gon, or Tactical Cross — Hold Shift to rotate',
       text: 'Click anywhere on the sight to place a War Thunder text label',
       eraser: 'Click or drag across lines, quads, circles, or text to erase them',
-      pan: 'Drag to pan viewport • Scroll wheel to zoom • Or hold Spacebar from any tool'
+      pan: 'Drag to pan viewport — Scroll wheel to zoom, or hold Spacebar from any tool'
     };
     $('toolHint').textContent = hints[state.tool] || '';
   }
@@ -8641,7 +8641,7 @@
       const { kind, item } = entries[0];
       const title = document.createElement('div');
       title.className = 'sub-title';
-      title.textContent = `Edit ${kind.toUpperCase()} (${item.layer})`;
+      title.textContent = `Edit ${kind.charAt(0).toUpperCase() + kind.slice(1)} (${item.layer})`;
       editor.appendChild(title);
 
       const addNumRow = (label, val, step, onChange) => {
@@ -9307,6 +9307,7 @@
     $('btnBaseVis').addEventListener('click', () => {
       state.layers.base.visible = !state.layers.base.visible;
       $('btnBaseVis').classList.toggle('active', state.layers.base.visible);
+      $('btnBaseVis').setAttribute('aria-pressed', String(state.layers.base.visible));
       updateMotionLegend();
       updateLayerLegend();
       requestRender();
@@ -9314,7 +9315,7 @@
     $('btnBaseLock').addEventListener('click', () => {
       state.layers.base.locked = !state.layers.base.locked;
       $('btnBaseLock').classList.toggle('active', state.layers.base.locked);
-      $('btnBaseLock').textContent = state.layers.base.locked ? '🔒' : '🔓';
+      $('btnBaseLock').setAttribute('aria-pressed', String(state.layers.base.locked));
       if (state.layers.base.locked) {
         for (const { item } of getSelectedEntries()) {
           if (item.layer === 'base') state.selection.delete(item.id);
@@ -9326,6 +9327,7 @@
     $('btnDrawVis').addEventListener('click', () => {
       state.layers.draw.visible = !state.layers.draw.visible;
       $('btnDrawVis').classList.toggle('active', state.layers.draw.visible);
+      $('btnDrawVis').setAttribute('aria-pressed', String(state.layers.draw.visible));
       updateMotionLegend();
       updateLayerLegend();
       requestRender();
@@ -9333,7 +9335,7 @@
     $('btnDrawLock').addEventListener('click', () => {
       state.layers.draw.locked = !state.layers.draw.locked;
       $('btnDrawLock').classList.toggle('active', state.layers.draw.locked);
-      $('btnDrawLock').textContent = state.layers.draw.locked ? '🔒' : '🔓';
+      $('btnDrawLock').setAttribute('aria-pressed', String(state.layers.draw.locked));
     });
 
     $('btnBaseTransform').addEventListener('click', () => {
@@ -9730,9 +9732,9 @@
       $('rawBlkTextarea').value = text;
       const lineCount = text.split('\n').length;
       const fileLabel = targetFmt === 'hud_preset'
-        ? `${names.presetFile} (→ tank_sight_presets)`
-        : `${names.reticleFile} (→ all_tanks / <tank-ID>)`;
-      $('codeStats').textContent = `${fileLabel} • ${lineCount} lines • ${(text.length / 1024).toFixed(1)} KB`;
+        ? `${names.presetFile} (tank_sight_presets)`
+        : `${names.reticleFile} (all_tanks / <tank-ID>)`;
+      $('codeStats').textContent = `${fileLabel} — ${lineCount} lines, ${(text.length / 1024).toFixed(1)} KB`;
     }
 
     $('btnViewCode').addEventListener('click', () => {
@@ -9867,10 +9869,10 @@
     const badge = $('radialStatusBadge');
     if (badge) {
       const bulletsCount = (state.doc.ballistics || []).filter((b) => b.radial).length;
-      if (bulletsCount > 0) badge.textContent = `${bulletsCount} RING${bulletsCount > 1 ? 'S' : ''}`;
-      else if (state.doc.header.radial) badge.textContent = 'RADIAL';
-      else if (hasRadial) badge.textContent = 'VECTOR';
-      else badge.textContent = 'OFF';
+      if (bulletsCount > 0) badge.textContent = `${bulletsCount} ${bulletsCount > 1 ? 'rings' : 'ring'}`;
+      else if (state.doc.header.radial) badge.textContent = 'Radial';
+      else if (hasRadial) badge.textContent = 'Vector';
+      else badge.textContent = 'Off';
       badge.classList.toggle('active', hasRadial);
     }
 
@@ -10280,10 +10282,14 @@
   function syncRangePreviewUI() {
     const active = state.rangePreview.active;
     if ($('rangePreviewBar')) $('rangePreviewBar').hidden = !active;
-    if ($('btnRangePreview')) $('btnRangePreview').classList.toggle('preview-active', active);
+    if ($('btnRangePreview')) {
+      $('btnRangePreview').classList.toggle('preview-active', active);
+      $('btnRangePreview').setAttribute('aria-pressed', String(active));
+    }
     if ($('btnRangePlay')) {
-      $('btnRangePlay').textContent = state.rangePreview.playing ? '⏸' : '▶';
       $('btnRangePlay').classList.toggle('playing', state.rangePreview.playing);
+      $('btnRangePlay').setAttribute('aria-pressed', String(state.rangePreview.playing));
+      $('btnRangePlay').setAttribute('aria-label', state.rangePreview.playing ? 'Pause range sweep' : 'Play range sweep');
     }
     if ($('numPreviewSpeed')) $('numPreviewSpeed').value = String(Math.round(state.rangePreview.speed));
     if ($('rngPreviewZoom')) $('rngPreviewZoom').value = String(state.rangePreview.zoomMult);
@@ -10720,7 +10726,7 @@
     if ($('selDocType')) $('selDocType').value = modeVal;
     if ($('hudPresetStatusBadge')) {
       const b = $('hudPresetStatusBadge');
-      b.textContent = modeVal === 'both' ? 'RETICLE + HUD' : (modeVal === 'hud_preset' ? 'HUD PRESET' : (includedCount > 0 ? `${includedCount} HUD` : 'RETICLE'));
+      b.textContent = modeVal === 'both' ? 'Reticle + HUD' : (modeVal === 'hud_preset' ? 'HUD Preset' : (includedCount > 0 ? `${includedCount} HUD` : 'Reticle'));
       b.classList.toggle('active', modeVal !== 'sight' || includedCount > 0);
     }
 
@@ -11320,6 +11326,14 @@
     }
 
     if (e.key === 'Escape') {
+      if ($('importAdvisoryModal') && !$('importAdvisoryModal').hidden) {
+        $('btnAdvisoryCancel')?.click();
+        return;
+      }
+      if ($('guideModal') && !$('guideModal').hidden) {
+        $('guideModal').hidden = true;
+        return;
+      }
       if (!$('codeModal').hidden) {
         $('codeModal').hidden = true;
         return;

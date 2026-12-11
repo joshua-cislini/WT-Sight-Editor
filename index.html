@@ -6,19 +6,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="page-type" content="software" />
   <meta name="site-kind" content="software" />
-  <meta name="theme-color" content="#000000" />
+  <meta name="theme-color" content="#0b0c0e" />
   <meta name="description"
-    content="WT Reticle Studio Pro is a visual War Thunder .blk custom sight, circular rangefinder, HUD preset, and vector art studio." />
-  <meta property="og:title" content="WT Reticle Studio Pro" />
+    content="WT Reticle Studio is a visual War Thunder .blk custom sight, circular rangefinder, HUD preset, and vector art studio." />
+  <meta property="og:title" content="WT Reticle Studio" />
   <meta property="og:description"
     content="Design, trace, and export War Thunder custom reticles and 1920x1080 HUD presets." />
   <meta property="og:type" content="website" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
-  <title>WT Reticle Studio Pro: War Thunder .blk Custom Sight &amp; Art Editor</title>
+  <title>WT Reticle Studio: War Thunder .blk Custom Sight &amp; Art Editor</title>
   <link rel="icon" type="image/svg+xml"
-    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2334d399' stroke-width='2'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cline x1='12' y1='2' x2='12' y2='7'/%3E%3Cline x1='12' y1='17' x2='12' y2='22'/%3E%3Cline x1='2' y1='12' x2='7' y2='12'/%3E%3Cline x1='17' y1='12' x2='22' y2='12'/%3E%3Ccircle cx='12' cy='12' r='1.5' fill='%2334d399'/%3E%3C/svg%3E" />
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2334d399' stroke-width='1.5'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cline x1='12' y1='2' x2='12' y2='7'/%3E%3Cline x1='12' y1='17' x2='12' y2='22'/%3E%3Cline x1='2' y1='12' x2='7' y2='12'/%3E%3Cline x1='17' y1='12' x2='22' y2='12'/%3E%3Ccircle cx='12' cy='12' r='1.5' fill='%2334d399'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
@@ -60,12 +60,12 @@
 <body>
   <a href="#canvasStage" class="skip-link">Skip to canvas stage</a>
   <div class="app-shell" data-enter>
-    <!-- Top Header Bar -->
+    <!-- Top Header Bar: Identity, Library & Document I/O -->
     <header class="topbar" role="banner">
       <div class="topbar-group brand-group">
-        <div class="brand-logo" title="WT Reticle Studio Pro">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
+        <div class="brand-logo" title="WT Reticle Studio">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9" />
             <line x1="12" y1="2" x2="12" y2="7" />
             <line x1="12" y1="17" x2="12" y2="22" />
@@ -75,101 +75,70 @@
           </svg>
         </div>
         <div class="brand-text">
-          <span class="brand-title title-4">WT Reticle Studio <span class="pro-tag">PRO</span></span>
-          <span class="file-badge caption-4" id="activeFileName">3.blk</span>
+          <span class="brand-title">WT Reticle Studio</span>
+          <span class="file-badge" id="activeFileName">3.blk</span>
+        </div>
+        <div class="v-sep"></div>
+        <div class="topbar-group library-group">
+          <label class="inline-label" for="presetSelect">sights/</label>
+          <select id="presetSelect" class="select-ctrl" title="Auto-discovered sights from sights/ folder"></select>
+          <button id="btnRefreshSights" class="btn btn-icon" title="Rescan sights/ folder for added .blk files"
+            aria-label="Rescan sights folder">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+          </button>
+          <button id="btnLinkSightsFolder" class="btn btn-ghost btn-sm"
+            title="Link your sights/ folder for direct browser live scanning and saving">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+            </svg>
+            <span class="btn-label-collapsible">Link sights/</span>
+          </button>
+          <input type="file" id="dirInputSights" webkitdirectory directory multiple hidden />
         </div>
       </div>
 
-      <nav class="topbar-group file-group" aria-label="File and Sight Controls">
-        <label class="inline-label" for="presetSelect">sights/</label>
-        <select id="presetSelect" class="select-ctrl" title="Auto-discovered sights from sights/ folder"></select>
-        <button id="btnRefreshSights" class="btn btn-icon" title="Rescan sights/ folder for added .blk files"
-          aria-label="Rescan sights folder">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-            <polyline points="21 3 21 9 15 9" />
-          </svg>
-        </button>
-        <button id="btnLinkSightsFolder" class="btn btn-ghost btn-sm"
-          title="Link your sights/ folder for direct browser live scanning and saving">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-          </svg>
-          <span class="btn-label-collapsible">Link sights/</span>
-        </button>
-        <input type="file" id="dirInputSights" webkitdirectory directory multiple hidden />
+      <nav class="topbar-group action-group" aria-label="Document and Export Controls">
         <button id="btnNewBlank" class="btn btn-ghost btn-sm" title="Create a blank custom sight">Blank</button>
-        <div class="v-sep"></div>
         <button id="btnOpenBlk" class="btn btn-secondary btn-sm" title="Open any .blk file from disk">Open .blk</button>
         <button id="btnImportOverlay" class="btn btn-secondary btn-sm"
           title="Import another .blk sight into Base Layer to draw art over it">Overlay .blk</button>
         <button id="btnUploadRefImg" class="btn btn-secondary btn-sm"
-          title="Upload PNG/JPG/SVG/WebP reference image to trace or auto-draw">Ref Image</button>
+          title="Upload PNG, JPG, SVG, or WebP reference image to trace or auto-draw">Ref Image</button>
         <input type="file" id="fileOpenBlk" accept=".blk,.txt" hidden />
         <input type="file" id="fileImportOverlay" accept=".blk,.txt" hidden />
         <input type="file" id="fileRefImg" accept="image/*" hidden />
-      </nav>
-
-      <div class="topbar-group action-group">
-        <button id="btnUndo" class="btn btn-icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M9 14L4 9l5-5" />
-            <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
-          </svg>
-        </button>
-        <button id="btnRedo" class="btn btn-icon" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" aria-label="Redo" disabled>
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M15 14l5-5-5-5" />
-            <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
-          </svg>
-        </button>
-        <div class="v-sep"></div>
-        <div class="mode-switcher" role="group" aria-label="Sight Preview Mode">
-          <button class="mode-btn active" data-mode="day" title="Daytime Optic Field Preview"><span class="mode-swatch"
-              id="swatchModeDay"></span>Day</button>
-          <button class="mode-btn" data-mode="light" title="Illuminated Reticle Preview"><span class="mode-swatch"
-              id="swatchModeLight"></span>Illum</button>
-          <button class="mode-btn" data-mode="thermal" title="White-Hot Thermal Preview"><span class="mode-swatch"
-              id="swatchModeThermal"></span>Thermal</button>
-          <button class="mode-btn" data-mode="nvg" title="Green Phosphor NVG Preview"><span class="mode-swatch"
-              id="swatchModeNvg"></span>NVG</button>
-          <button class="mode-btn" data-mode="blueprint" title="High-Contrast Dark CAD Blueprint View">CAD</button>
-          <button class="mode-btn" data-mode="motion"
-            title="Color-code elements by motion: Static vs Vertical (move:b) vs Radial (moveRadial)">Motion</button>
-        </div>
-        <div class="v-sep"></div>
-        <button id="btnRangePreview" class="btn btn-secondary btn-sm"
-          title="Simulate War Thunder Rangefinder &amp; Circular Distance Control (0 to 4000m)">Range Preview</button>
         <div class="v-sep"></div>
         <button id="btnExportPng" class="btn btn-ghost btn-sm"
           title="Export a high-resolution PNG screenshot of the reticle">PNG</button>
-        <button id="btnViewCode" class="btn btn-secondary btn-sm" title="Inspect or edit raw .blk source">Raw
-          .blk</button>
+        <button id="btnViewCode" class="btn btn-secondary btn-sm" title="Inspect or edit raw .blk source">Raw .blk</button>
         <button id="btnOpenGuide" class="btn btn-ghost btn-sm"
-          title="Quick Usage &amp; War Thunder Sight Installation Guide">Guide</button>
-        <button id="btnSaveBlk" class="btn btn-primary btn-sm" title="Save or Download .blk file (Ctrl+S)">Save
-          .blk</button>
-      </div>
+          title="Quick usage and War Thunder sight installation guide">Guide</button>
+        <button id="btnSaveBlk" class="btn btn-primary btn-sm" title="Save or download .blk file (Ctrl+S)">Save .blk</button>
+      </nav>
     </header>
 
     <!-- Main Workspace -->
     <div class="workspace">
       <!-- Left Tool Palette -->
       <aside class="toolbar" aria-label="Drawing Tools">
-        <button class="tool-btn active" data-tool="select" title="Select / Move / Scale / Rotate / Vertex Edit (V)">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <button class="tool-btn active" data-tool="select" aria-label="Select tool (V)"
+          title="Select, move, scale, rotate, or edit vertices (V)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M5 3l14 9-7 1.5L9 20z" />
           </svg>
           <span class="kbd">V</span>
         </button>
 
-        <button class="tool-btn" data-tool="line"
-          title="Line Segment (L): Drag or Click-Click • Hold Shift for 15° snap">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <button class="tool-btn" data-tool="line" aria-label="Line tool (L)"
+          title="Line Segment (L): Drag or click two points, hold Shift for 15° snap">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="4" y1="20" x2="20" y2="4" />
             <circle cx="4" cy="20" r="1.5" fill="currentColor" />
             <circle cx="20" cy="4" r="1.5" fill="currentColor" />
@@ -177,9 +146,10 @@
           <span class="kbd">L</span>
         </button>
 
-        <button class="tool-btn" data-tool="polyline"
-          title="Polyline Chain (P): Click vertices • Double-click or Enter to finish">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <button class="tool-btn" data-tool="polyline" aria-label="Polyline tool (P)"
+          title="Polyline Chain (P): Click vertices, double-click or Enter to finish">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="4 18 9 7 15 15 20 5" />
             <circle cx="4" cy="18" r="1.5" fill="currentColor" />
             <circle cx="9" cy="7" r="1.5" fill="currentColor" />
@@ -189,9 +159,10 @@
           <span class="kbd">P</span>
         </button>
 
-        <button class="tool-btn" data-tool="spline"
-          title="Smooth Curve / Spline (S): Click control points for smooth organic curves • Double-click or Enter to finish">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <button class="tool-btn" data-tool="spline" aria-label="Spline curve tool (S)"
+          title="Smooth Curve / Spline (S): Click control points, double-click or Enter to finish">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 18C6 6 12 6 12 12S18 18 21 6" />
             <circle cx="3" cy="18" r="1.5" fill="currentColor" />
             <circle cx="12" cy="12" r="1.5" fill="currentColor" />
@@ -200,62 +171,72 @@
           <span class="kbd">S</span>
         </button>
 
-        <button class="tool-btn" data-tool="freehand"
-          title="Freehand Brush / Pen (B): Lines, Thick Quad Ribbon, or Closed Fill">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <button class="tool-btn" data-tool="freehand" aria-label="Freehand brush tool (B)"
+          title="Freehand Brush / Pen (B): Lines, thick quad ribbon, or closed fill">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4 19c2-6 5-12 8-12s3 8 5 8 3-4 3-7" />
           </svg>
           <span class="kbd">B</span>
         </button>
 
-        <button class="tool-btn" data-tool="polygon"
-          title="Filled Quad / Polygon (Q): Click points • Double-click or click start dot to fill">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" fill-opacity="0.3" stroke="currentColor"
-            stroke-width="2">
+        <button class="tool-btn" data-tool="polygon" aria-label="Polygon fill tool (Q)"
+          title="Filled Quad / Polygon (Q): Click points, double-click or click start dot to fill">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" fill-opacity="0.22" stroke="currentColor"
+            stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polygon points="5 7 16 4 20 15 9 20" />
           </svg>
           <span class="kbd">Q</span>
         </button>
 
-        <button class="tool-btn" data-tool="rect" title="Rectangle / Square (R): Outline lines or filled quad">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <button class="tool-btn" data-tool="rect" aria-label="Rectangle tool (R)"
+          title="Rectangle / Square (R): Outline lines or filled quad">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="4" y="6" width="16" height="12" rx="1" />
           </svg>
           <span class="kbd">R</span>
         </button>
 
-        <button class="tool-btn" data-tool="circle"
+        <button class="tool-btn" data-tool="circle" aria-label="Circle and arc tool (C)"
           title="Circle / Arc (C): Native WT circle, segmented lines, or filled">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="8" />
           </svg>
           <span class="kbd">C</span>
         </button>
 
-        <button class="tool-btn" data-tool="shape"
-          title="Tactical Shape Stamp (G): Aiming Chevron, Star, Hexagon/N-Gon, Tactical Cross">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <button class="tool-btn" data-tool="shape" aria-label="Tactical shape stamp tool (G)"
+          title="Tactical Shape Stamp (G): Aiming Chevron, Star, Polygon, or Cross">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polygon points="12 3 14.8 8.8 21 9.7 16.5 14.1 17.6 20.3 12 17.3 6.4 20.3 7.5 14.1 3 9.7 9.2 8.8" />
           </svg>
           <span class="kbd">G</span>
         </button>
 
-        <button class="tool-btn" data-tool="text" title="Add Text Label (T)">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <button class="tool-btn" data-tool="text" aria-label="Text label tool (T)" title="Add Text Label (T)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4 6h16M12 6v13M8 19h8" />
           </svg>
           <span class="kbd">T</span>
         </button>
 
-        <button class="tool-btn" data-tool="eraser" title="Eraser (E): Click or drag across shapes to remove">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <button class="tool-btn" data-tool="eraser" aria-label="Eraser tool (E)"
+          title="Eraser (E): Click or drag across shapes to remove">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M20 20H7L3 16c-.6-.6-.6-1.5 0-2.1l9.9-9.9c.6-.6 1.5-.6 2.1 0l5 5c.6.6.6 1.5 0 2.1L12.1 19" />
           </svg>
           <span class="kbd">E</span>
         </button>
 
-        <button class="tool-btn" data-tool="pan" title="Pan Viewport (H or Space+Drag)">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <button class="tool-btn" data-tool="pan" aria-label="Pan viewport tool (H)"
+          title="Pan Viewport (H or Space+Drag)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path
               d="M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3" />
           </svg>
@@ -264,143 +245,223 @@
 
         <div class="h-sep"></div>
 
-        <button id="btnDuplicate" class="tool-action-btn" title="Duplicate Selected (Ctrl+D)" disabled>
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+        <button id="btnDuplicate" class="tool-action-btn" aria-label="Duplicate selected"
+          title="Duplicate Selected (Ctrl+D)" disabled>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="9" y="9" width="11" height="11" rx="1.5" />
             <path d="M5 15H4a1.5 1.5 0 0 1-1.5-1.5V4A1.5 1.5 0 0 1 4 2.5h9.5A1.5 1.5 0 0 1 15 4v1" />
           </svg>
         </button>
-        <button id="btnFlipH" class="tool-action-btn" title="Flip Selected Horizontally" disabled>
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+        <button id="btnFlipH" class="tool-action-btn" aria-label="Flip selected horizontally"
+          title="Flip Selected Horizontally" disabled>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 3v18M8 7l-5 5 5 5V7zM16 7l5 5-5 5V7z" />
           </svg>
         </button>
-        <button id="btnFlipV" class="tool-action-btn" title="Flip Selected Vertically" disabled>
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+        <button id="btnFlipV" class="tool-action-btn" aria-label="Flip selected vertically"
+          title="Flip Selected Vertically" disabled>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 12h18M7 8l5-5 5 5H7zM7 16l5 5 5-5H7z" />
           </svg>
         </button>
-        <button id="btnMirrorCloneX" class="tool-action-btn" title="Mirror-Copy Selected Across X=0 Center Axis"
-          disabled>
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+        <button id="btnMirrorCloneX" class="tool-action-btn" aria-label="Mirror-copy across X=0"
+          title="Mirror-Copy Selected Across X=0 Center Axis" disabled>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="12" y1="2" x2="12" y2="22" stroke-dasharray="2 2" />
             <polygon points="3 12 9 7 9 17" />
             <polygon points="21 12 15 7 15 17" />
           </svg>
         </button>
-        <button id="btnDelete" class="tool-action-btn danger" title="Delete Selected (Del / Backspace)" disabled>
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+        <button id="btnDelete" class="tool-action-btn danger" aria-label="Delete selected"
+          title="Delete Selected (Del / Backspace)" disabled>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="3 6 5 6 21 6" />
             <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
           </svg>
         </button>
       </aside>
 
-      <!-- Center Interactive Canvas -->
-      <main class="stage" id="canvasStage">
-        <canvas id="reticleCanvas"></canvas>
+      <!-- Center Stage Column: Viewport Control Strip + Interactive Canvas -->
+      <div class="stage-column">
+        <div class="stage-bar" role="toolbar" aria-label="Viewport and Optic Preview Controls">
+          <div class="stage-bar-group">
+            <button id="btnUndo" class="btn btn-icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 14L4 9l5-5" />
+                <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+              </svg>
+            </button>
+            <button id="btnRedo" class="btn btn-icon" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" aria-label="Redo" disabled>
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M15 14l5-5-5-5" />
+                <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+              </svg>
+            </button>
+            <div class="v-sep"></div>
+            <button id="btnRangePreview" class="btn btn-secondary btn-sm" aria-pressed="false"
+              title="Simulate War Thunder Rangefinder and Circular Distance Control (0 to 4000m)">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" />
+              </svg>
+              <span>Range Preview</span>
+            </button>
+          </div>
 
-        <div class="tool-hint" id="toolHint">
-          Click or drag to select • Shift+Click multi-select • Drag handles to resize/rotate • Arrow keys to nudge
-        </div>
+          <div class="stage-bar-center">
+            <div class="mode-switcher" role="group" aria-label="Sight Preview Mode">
+              <button class="mode-btn active" data-mode="day" title="Daytime Optic Field Preview"><span
+                  class="mode-swatch" id="swatchModeDay"></span>Day</button>
+              <button class="mode-btn" data-mode="light" title="Illuminated Reticle Preview"><span class="mode-swatch"
+                  id="swatchModeLight"></span>Illum</button>
+              <button class="mode-btn" data-mode="thermal" title="White-Hot Thermal Preview"><span class="mode-swatch"
+                  id="swatchModeThermal"></span>Thermal</button>
+              <button class="mode-btn" data-mode="nvg" title="Green Phosphor NVG Preview"><span class="mode-swatch"
+                  id="swatchModeNvg"></span>NVG</button>
+              <button class="mode-btn" data-mode="blueprint" title="High-Contrast Dark CAD Blueprint View">CAD</button>
+              <button class="mode-btn" data-mode="motion"
+                title="Color-code elements by motion: Static vs Vertical (move:b) vs Radial (moveRadial)">Motion</button>
+            </div>
+          </div>
 
-        <div class="motion-legend" id="motionLegend" hidden>
-          <span class="motion-legend-item" title="Static elements (stay still)">
-            <span class="motion-dot static"></span>Static <span class="mono" id="cntMotionStatic">0</span>
-          </span>
-          <span class="motion-legend-item" title="Vertical linear motion (move:b=true)">
-            <span class="motion-dot vertical"></span>Vertical <span class="mono" id="cntMotionVert">0</span>
-          </span>
-          <span class="motion-legend-item" title="Circular radial motion (moveRadial:b=yes / radial:b=yes)">
-            <span class="motion-dot radial"></span>Radial <span class="mono" id="cntMotionRadial">0</span>
-          </span>
-        </div>
+          <div class="stage-bar-group stage-bar-legends">
+            <div class="motion-legend" id="motionLegend" hidden>
+              <span class="motion-legend-item" title="Static elements (stay still)">
+                <span class="motion-dot static"></span>Static <span class="mono" id="cntMotionStatic">0</span>
+              </span>
+              <span class="motion-legend-item" title="Vertical linear motion (move:b=true)">
+                <span class="motion-dot vertical"></span>Vertical <span class="mono" id="cntMotionVert">0</span>
+              </span>
+              <span class="motion-legend-item" title="Circular radial motion (moveRadial:b=yes / radial:b=yes)">
+                <span class="motion-dot radial"></span>Radial <span class="mono" id="cntMotionRadial">0</span>
+              </span>
+            </div>
 
-        <div class="motion-legend" id="layerLegend" hidden>
-          <span class="motion-legend-item" title="Base / Uploaded .blk Layer">
-            <span class="layer-dot base-dot"></span>Base <span class="mono" id="cntLayerBase">0</span>
-          </span>
-          <span class="motion-legend-item" title="Drawn Art Overlay Layer">
-            <span class="layer-dot draw-dot"></span>Drawn <span class="mono" id="cntLayerDraw">0</span>
-          </span>
-        </div>
-
-        <div class="drop-overlay" id="dropOverlay" hidden>
-          <div class="drop-box">
-            <strong>Drop .blk Sight or Reference Image</strong>
-            <span>.blk opens or overlays sight • PNG/JPG/SVG/WebP loads reference image for tracing</span>
+            <div class="motion-legend" id="layerLegend" hidden>
+              <span class="motion-legend-item" title="Base / Uploaded .blk Layer">
+                <span class="layer-dot base-dot"></span>Base <span class="mono" id="cntLayerBase">0</span>
+              </span>
+              <span class="motion-legend-item" title="Drawn Art Overlay Layer">
+                <span class="layer-dot draw-dot"></span>Drawn <span class="mono" id="cntLayerDraw">0</span>
+              </span>
+            </div>
           </div>
         </div>
 
-        <div class="text-popover" id="textInputPopover" hidden>
-          <div class="text-popover-title">War Thunder Text Element</div>
-          <input type="text" id="textPopoverInput" placeholder="Label text..." />
-          <div class="text-popover-row">
-            <label>Size <input type="number" id="textPopoverSize" step="0.1" min="0.1" max="10" value="1" /></label>
-            <label>Align
-              <select id="textPopoverAlign">
-                <option value="0">Center (0)</option>
-                <option value="1">Left (1)</option>
-                <option value="-1">Right (-1)</option>
+        <!-- Center Interactive Canvas -->
+        <main class="stage" id="canvasStage">
+          <canvas id="reticleCanvas"></canvas>
+
+          <div class="tool-hint" id="toolHint">
+            Click or drag to select, Shift+Click multi-select, drag handles to scale or rotate, arrow keys nudge
+          </div>
+
+          <div class="drop-overlay" id="dropOverlay" hidden>
+            <div class="drop-box">
+              <strong>Drop .blk Sight or Reference Image</strong>
+              <span>.blk opens or overlays sight — PNG, JPG, SVG, or WebP loads reference image for tracing</span>
+            </div>
+          </div>
+
+          <div class="text-popover" id="textInputPopover" hidden>
+            <div class="text-popover-title">War Thunder Text Element</div>
+            <input type="text" id="textPopoverInput" placeholder="Label text..." />
+            <div class="text-popover-row">
+              <label>Size <input type="number" id="textPopoverSize" step="0.1" min="0.1" max="10" value="1" /></label>
+              <label>Align
+                <select id="textPopoverAlign">
+                  <option value="0">Center (0)</option>
+                  <option value="1">Left (1)</option>
+                  <option value="-1">Right (-1)</option>
+                </select>
+              </label>
+            </div>
+            <div class="text-popover-actions">
+              <button id="btnTextCancel" class="btn btn-ghost btn-sm">Cancel</button>
+              <button id="btnTextConfirm" class="btn btn-primary btn-sm">Place Text</button>
+            </div>
+          </div>
+
+          <div class="range-preview-bar" id="rangePreviewBar" hidden>
+            <div class="range-preview-row">
+              <button id="btnRangePlay" class="hud-btn range-play-btn" aria-label="Play range sweep"
+                aria-pressed="false" title="Auto-sweep rangefinder (Play / Pause)">
+                <svg class="icon-play" viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+                  <polygon points="7 5 19 12 7 19 7 5" />
+                </svg>
+                <svg class="icon-pause" viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+                  <rect x="6" y="5" width="4" height="14" rx="1" />
+                  <rect x="14" y="5" width="4" height="14" rx="1" />
+                </svg>
+              </button>
+              <input type="range" id="rngPreviewDist" min="0" max="4000" step="10" value="0"
+                title="Simulate distance zeroing (meters)" />
+              <span class="val-pill mono" id="lblPreviewDist">0 m</span>
+              <span class="badge mono" id="lblPreviewDrop">0.0 mil</span>
+              <button id="btnRangeReset" class="hud-btn" title="Reset range to 0m">0m</button>
+              <button id="btnRangeClose" class="hud-btn hud-btn-icon" aria-label="Close Rangefinder Preview"
+                title="Close Rangefinder Preview">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75"
+                  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            </div>
+            <div class="range-preview-row range-preview-meta">
+              <select id="selPreviewShell" class="mini-select" title="Ballistic shell profile for range simulation">
+                <option value="auto">Auto (935 m/s)</option>
+                <option value="panther_apcbc">Panther APCBC (935 m/s)</option>
+                <option value="tiger_aphe">Tiger 88 APHE (773 m/s)</option>
+                <option value="he_700">HE Frag (700 m/s)</option>
+                <option value="apcr_1120">APCR (1120 m/s)</option>
+                <option value="apfsds_1650">APFSDS (1650 m/s)</option>
               </select>
-            </label>
+              <input type="number" id="numPreviewSpeed" class="mini-num" min="100" max="2500" step="5" value="935"
+                title="Gun shell muzzle velocity (m/s)" />
+              <span class="muted-note">m/s</span>
+              <span class="muted-note">Zoom</span>
+              <input type="range" id="rngPreviewZoom" min="0.5" max="3.5" step="0.05" value="1"
+                title="Optic zoom simulation (scales thousandth:b=yes elements)" />
+              <span class="val-pill mono" id="lblPreviewZoom">1.00x</span>
+              <label class="inline-check" title="Show circular dial pivot and ring guides">
+                <input type="checkbox" id="chkPreviewGuides" checked />
+                <span>Guides</span>
+              </label>
+              <button id="btnRangeSimHud" class="hud-btn"
+                title="Simulate laser rangefinder progress bar and gun reload countdown">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"
+                  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                </svg>
+                <span>RF / Reload</span>
+              </button>
+            </div>
           </div>
-          <div class="text-popover-actions">
-            <button id="btnTextCancel" class="btn btn-ghost btn-sm">Cancel</button>
-            <button id="btnTextConfirm" class="btn btn-primary btn-sm">Place Text</button>
-          </div>
-        </div>
 
-        <div class="range-preview-bar" id="rangePreviewBar" hidden>
-          <div class="range-preview-row">
-            <button id="btnRangePlay" class="hud-btn range-play-btn"
-              title="Auto-sweep rangefinder (Play / Pause)">▶</button>
-            <input type="range" id="rngPreviewDist" min="0" max="4000" step="10" value="0"
-              title="Simulate distance zeroing (meters)" />
-            <span class="val-pill mono" id="lblPreviewDist">0 m</span>
-            <span class="badge mono" id="lblPreviewDrop">0.0 mil</span>
-            <button id="btnRangeReset" class="hud-btn" title="Reset range to 0m">0m</button>
-            <button id="btnRangeClose" class="hud-btn" title="Close Rangefinder Preview">✕</button>
+          <div class="viewport-hud">
+            <span class="hud-item mono" id="hudCoords">X: 0.0000 Y: 0.0000</span>
+            <div class="v-sep"></div>
+            <div class="hud-zoom">
+              <button id="btnZoomOut" class="hud-btn" aria-label="Zoom out" title="Zoom Out">-</button>
+              <span id="zoomLabel" class="mono">100%</span>
+              <button id="btnZoomIn" class="hud-btn" aria-label="Zoom in" title="Zoom In">+</button>
+              <button id="btnFitView" class="hud-btn" title="Fit Reticle to Screen">Fit</button>
+              <button id="btnCenterOrigin" class="hud-btn" title="Center View at (0,0)">Origin</button>
+            </div>
+            <div class="v-sep"></div>
+            <span class="hud-item mono" id="hudStats">L: 0 | Q: 0 | C: 0 | T: 0</span>
           </div>
-          <div class="range-preview-row range-preview-meta">
-            <select id="selPreviewShell" class="mini-select" title="Ballistic shell profile for range simulation">
-              <option value="auto">Auto (935 m/s)</option>
-              <option value="panther_apcbc">Panther APCBC (935 m/s)</option>
-              <option value="tiger_aphe">Tiger 88 APHE (773 m/s)</option>
-              <option value="he_700">HE Frag (700 m/s)</option>
-              <option value="apcr_1120">APCR (1120 m/s)</option>
-              <option value="apfsds_1650">APFSDS (1650 m/s)</option>
-            </select>
-            <input type="number" id="numPreviewSpeed" class="mini-num" min="100" max="2500" step="5" value="935"
-              title="Gun shell muzzle velocity (m/s)" />
-            <span class="muted-note">m/s</span>
-            <span class="muted-note">Zoom</span>
-            <input type="range" id="rngPreviewZoom" min="0.5" max="3.5" step="0.05" value="1"
-              title="Optic zoom simulation (scales thousandth:b=yes elements)" />
-            <span class="val-pill mono" id="lblPreviewZoom">1.00x</span>
-            <label class="inline-check" title="Show circular dial pivot &amp; ring guides">
-              <input type="checkbox" id="chkPreviewGuides" checked />
-              <span>Guides</span>
-            </label>
-            <button id="btnRangeSimHud" class="hud-btn"
-              title="Simulate laser rangefinder progress bar and gun reload countdown">⚡ RF / Reload</button>
-          </div>
-        </div>
-
-        <div class="viewport-hud">
-          <span class="hud-item mono" id="hudCoords">X: 0.0000 Y: 0.0000</span>
-          <div class="v-sep"></div>
-          <div class="hud-zoom">
-            <button id="btnZoomOut" class="hud-btn" title="Zoom Out">-</button>
-            <span id="zoomLabel" class="mono">100%</span>
-            <button id="btnZoomIn" class="hud-btn" title="Zoom In">+</button>
-            <button id="btnFitView" class="hud-btn" title="Fit Reticle to Screen">Fit</button>
-            <button id="btnCenterOrigin" class="hud-btn" title="Center View at (0,0)">Origin</button>
-          </div>
-          <div class="v-sep"></div>
-          <span class="hud-item mono" id="hudStats">L: 0 | Q: 0 | C: 0 | T: 0</span>
-        </div>
-      </main>
+        </main>
+      </div>
 
       <!-- Right Inspector & Studio Sidebar -->
       <aside class="inspector" aria-label="Sight Inspector and Studio Controls">
@@ -421,7 +482,7 @@
                 <input type="checkbox" id="chkSnapGrid" />
                 <span>Snap Grid</span>
               </label>
-              <label class="toggle-chip" title="Snap pointer to existing shape endpoints/corners">
+              <label class="toggle-chip" title="Snap pointer to existing shape endpoints and corners">
                 <input type="checkbox" id="chkSnapVertex" checked />
                 <span>Snap Vertex</span>
               </label>
@@ -458,8 +519,8 @@
               </label>
             </div>
 
-            <div class="field-row">
-              <span class="muted-note" style="font-size:11px;min-width:34px">Draw:</span>
+            <div class="field-row field-row-checks">
+              <span class="field-prefix">Draw</span>
               <label
                 title="Drawn shapes move vertically with range correction (move:b=true; mutually exclusive with radial)">
                 <input type="checkbox" id="chkDefaultMove" />
@@ -507,7 +568,7 @@
               <div class="field-row" data-opt="freehand-width">
                 <label for="chkBrushTaper" title="Taper thickness smoothly at stroke start and end (Ribbon mode)">Taper
                   Ends</label>
-                <label class="toggle-chip" style="flex: 1;">
+                <label class="toggle-chip flex-1">
                   <input type="checkbox" id="chkBrushTaper" />
                   <span>Taper Ends</span>
                 </label>
@@ -582,12 +643,16 @@
         <details class="panel" id="radialPanel">
           <summary class="panel-header">
             <span>Circular Rangefinder (Radial)</span>
-            <span class="badge mono" id="radialStatusBadge">OFF</span>
+            <span class="badge mono" id="radialStatusBadge">Off</span>
           </summary>
           <div class="panel-body">
             <button id="btnOpenRangePreview" class="btn btn-sm btn-primary full-width"
-              title="Open interactive range simulation bar to watch the circular dial rotate">▶ Preview Circular
-              Rangefinder</button>
+              title="Open interactive range simulation bar to watch the circular dial rotate">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+                <polygon points="7 5 19 12 7 19 7 5" />
+              </svg>
+              <span>Preview Circular Rangefinder</span>
+            </button>
 
             <div class="sub-box">
               <div class="sub-title">Quick Radial Sight Builder</div>
@@ -598,7 +663,7 @@
                   <option value="modern_radial">Modern Radial Tick Dial (All Tanks)</option>
                 </select>
                 <button id="btnBuildRadialPreset" class="btn btn-xs btn-secondary"
-                  title="Build complete circular rangefinder sight &amp; start preview">+ Build</button>
+                  title="Build complete circular rangefinder sight and start preview">Build</button>
               </div>
             </div>
 
@@ -610,8 +675,8 @@
               </select>
             </div>
             <div class="btn-row">
-              <button id="btnAddBulletScale" class="btn btn-xs btn-secondary">+ Bullet</button>
-              <button id="btnRemoveBulletScale" class="btn btn-xs btn-danger" disabled>✕ Remove</button>
+              <button id="btnAddBulletScale" class="btn btn-xs btn-secondary">Add Bullet</button>
+              <button id="btnRemoveBulletScale" class="btn btn-xs btn-danger" disabled>Remove</button>
             </div>
 
             <div class="toggle-grid">
@@ -666,7 +731,7 @@
             </div>
 
             <div class="field-row">
-              <label>Angle° / Stretch</label>
+              <label>Angle / Stretch</label>
               <div class="dual-inputs">
                 <input type="number" id="numRadialAngle" value="180" step="5"
                   title="Start angle radialAngle:r (180 = top)" />
@@ -697,16 +762,14 @@
                 <input type="number" id="numRadialLabelStep" value="200" step="100" min="100"
                   title="Label interval (m)" />
               </div>
-              <button id="btnApplyRadialTicks" class="btn btn-xs btn-secondary full-width">Generate Distance
-                Marks</button>
+              <button id="btnApplyRadialTicks" class="btn btn-xs btn-secondary full-width">Generate Distance Marks</button>
             </div>
 
             <div class="btn-row">
               <button id="btnAddRadialPointer" class="btn btn-xs btn-secondary"
-                title="Add fixed 12 o'clock aiming triangle pointer">+ Index Pointer</button>
+                title="Add fixed 12 o'clock aiming triangle pointer">Add Index Pointer</button>
               <button id="btnBakeRadialShapes" class="btn btn-xs btn-ghost"
-                title="Convert active radial scale into editable moveRadial vector elements">Bake → Editable
-                Shapes</button>
+                title="Convert active radial scale into editable moveRadial vector elements">Bake to Editable Shapes</button>
             </div>
           </div>
         </details>
@@ -715,7 +778,7 @@
         <details class="panel" id="hudPresetPanel">
           <summary class="panel-header">
             <span>Tank Sight Preset (HUD)</span>
-            <span class="badge mono" id="hudPresetStatusBadge">CLASSIC</span>
+            <span class="badge mono" id="hudPresetStatusBadge">Classic</span>
           </summary>
           <div class="panel-body">
             <div class="field-row">
@@ -723,15 +786,14 @@
               <select id="selDocType"
                 title="War Thunder stores Reticles (all_tanks / <tank-ID>) and HUD Presets (tank_sight_presets) in two separate files">
                 <option value="both">Both Files (&lt;name&gt;_reticle.blk + &lt;name&gt;_preset.blk)</option>
-                <option value="sight">Reticle Only (&lt;name&gt;_reticle.blk → all_tanks)</option>
-                <option value="hud_preset">HUD Preset Only (&lt;name&gt;_preset.blk → tank_sight_presets)</option>
+                <option value="sight">Reticle Only (&lt;name&gt;_reticle.blk — all_tanks)</option>
+                <option value="hud_preset">HUD Preset Only (&lt;name&gt;_preset.blk — tank_sight_presets)</option>
               </select>
             </div>
 
             <div class="btn-row">
-              <button id="btnSaveBothBlk" class="btn btn-xs btn-primary" style="flex: 1;"
-                title="Export both <filename>_reticle.blk (for UserSights/all_tanks/) and <filename>_preset.blk (for UserSights/tank_sight_presets/)">Save
-                Both (_reticle + _preset)</button>
+              <button id="btnSaveBothBlk" class="btn btn-xs btn-primary flex-1"
+                title="Export both <filename>_reticle.blk (for UserSights/all_tanks/) and <filename>_preset.blk (for UserSights/tank_sight_presets/)">Save Both</button>
               <button id="btnSaveReticleOnly" class="btn btn-xs btn-secondary"
                 title="Export only <filename>_reticle.blk for UserSights/all_tanks/ or <tank-ID>">_reticle.blk</button>
               <button id="btnSavePresetOnly" class="btn btn-xs btn-secondary"
@@ -746,7 +808,7 @@
                   <option value="minimal">Minimal Custom HUD (Default)</option>
                 </select>
                 <button id="btnBuildHudPreset" class="btn btn-xs btn-secondary"
-                  title="Create or reset workspace with this HUD preset template">+ Apply</button>
+                  title="Create or reset workspace with this HUD preset template">Apply</button>
               </div>
             </div>
 
@@ -761,7 +823,7 @@
               <div class="field-row">
                 <label for="inpCrosshairPreset">crosshair:t</label>
                 <input type="text" id="inpCrosshairPreset" list="crosshairPresetList" value="Default_Sight"
-                  placeholder="Default_Sight" title="Sight filename referenced by this preset (without .blk)" />
+                  placeholder="Default_Sight" title="Sight filename referenced by this preset" />
                 <datalist id="crosshairPresetList">
                   <option value="Default_Sight"></option>
                   <option value="ariete"></option>
@@ -769,8 +831,7 @@
               </div>
               <div class="btn-row">
                 <button id="btnLoadHudBackdrop" class="btn btn-xs btn-secondary"
-                  title="Load a local .blk custom sight file to preview underneath HUD widgets">Load Backdrop
-                  .blk</button>
+                  title="Load a local .blk custom sight file to preview underneath HUD widgets">Load Backdrop .blk</button>
                 <button id="btnClearHudBackdrop" class="btn btn-xs btn-ghost"
                   title="Clear custom backdrop override and auto-resolve from catalog">Reset</button>
                 <input type="file" id="fileHudBackdrop" accept=".blk,.txt" hidden />
@@ -793,7 +854,7 @@
               </div>
               <label class="toggle-chip full-width" title="overridden:b=yes: Override lineWidth and fontSize">
                 <input type="checkbox" id="chkReticleOverridden" />
-                <span>Override Reticle Thickness &amp; Font (overridden:b)</span>
+                <span>Override Thickness &amp; Font (overridden:b)</span>
               </label>
               <div class="field-row">
                 <label>lineW / fontS</label>
@@ -819,13 +880,13 @@
 
             <div class="hud-widget-tabs" role="tablist" aria-label="HUD Widgets">
               <button type="button" class="hud-widget-tab active" data-hud-widget="rangefinder"
-                title="Rangefinder Readout &amp; Progress Bar"><span class="hud-widget-dot"></span>RF</button>
+                title="Rangefinder Readout and Progress Bar"><span class="hud-widget-dot"></span>RF</button>
               <button type="button" class="hud-widget-tab" data-hud-widget="turret"
                 title="Hull / Turret Orientation Indicator"><span class="hud-widget-dot"></span>Turret</button>
               <button type="button" class="hud-widget-tab" data-hud-widget="fov"
                 title="Optical Zoom FOV Frame Brackets"><span class="hud-widget-dot"></span>FOV</button>
               <button type="button" class="hud-widget-tab" data-hud-widget="gunReady"
-                title="Breech Ready Mark &amp; Reload Countdown"><span class="hud-widget-dot"></span>Ready</button>
+                title="Breech Ready Mark and Reload Countdown"><span class="hud-widget-dot"></span>Ready</button>
               <button type="button" class="hud-widget-tab" data-hud-widget="bulletType"
                 title="Selected Shell Type Readout"><span class="hud-widget-dot"></span>Ammo</button>
             </div>
@@ -833,7 +894,7 @@
             <div class="sub-box" id="hudWidgetEditor">
               <div class="sub-header-row">
                 <span class="sub-title" id="lblHudWidgetTitle">rangefinder</span>
-                <div class="btn-row" style="gap: 8px;">
+                <div class="inline-check-group">
                   <label class="inline-check" title="Include this block in exported .blk">
                     <input type="checkbox" id="chkHudWidgetIncluded" />
                     <span>Block</span>
@@ -863,7 +924,7 @@
                   <button type="button" id="btnHudMirrorX" class="btn btn-xs btn-ghost"
                     title="Mirror X across center (1920 - X)">Mirror X</button>
                   <button type="button" id="btnHudSyncRfReadyY" class="btn btn-xs btn-ghost"
-                    title="Align Rangefinder &amp; GunReady Y coordinate">Align RF/Ready</button>
+                    title="Align Rangefinder and GunReady Y coordinate">Align RF/Ready</button>
                 </div>
               </div>
 
@@ -972,19 +1033,19 @@
 
               <div class="btn-row">
                 <button type="button" id="btnHudCopyDayToModes" class="btn btn-xs btn-ghost"
-                  title="Copy this widget's Day color to Illum, NVG, and Thermal">Day → All Modes</button>
+                  title="Copy this widget's Day color to Illum, NVG, and Thermal">Day to Modes</button>
                 <button type="button" id="btnHudApplyColorsAllWidgets" class="btn btn-xs btn-ghost"
-                  title="Apply this widget's 4-mode palette to all other HUD widgets">Apply → All</button>
+                  title="Apply this widget's 4-mode palette to all other HUD widgets">Apply to All</button>
                 <button type="button" id="btnHudMatchReticleColors" class="btn btn-xs btn-ghost"
-                  title="Copy header Reticle Day/Illum/NVG/Thermal colors onto this widget">Match Reticle</button>
+                  title="Copy header Reticle Day, Illum, NVG, and Thermal colors onto this widget">Match Reticle</button>
               </div>
             </div>
           </div>
         </details>
 
-        <!-- 3. Reference Image & Pro Auto-Draw -->
+        <!-- 4. Reference Image & Pro Auto-Draw -->
         <details class="panel" open>
-          <summary class="panel-header">Ref Image &amp; Pro Auto-Draw</summary>
+          <summary class="panel-header">Ref Image &amp; Auto-Draw</summary>
           <div class="panel-body">
             <div class="btn-row">
               <button id="btnRefUpload2" class="btn btn-sm btn-secondary">Load Image</button>
@@ -1000,7 +1061,7 @@
             <label class="toggle-chip full-width"
               title="Drag, resize, and position the reference image directly on the canvas">
               <input type="checkbox" id="chkRefEditOnCanvas" />
-              <span>Move / Resize Image Directly on Canvas</span>
+              <span>Move / Resize Image on Canvas</span>
             </label>
 
             <div class="field-row">
@@ -1037,7 +1098,7 @@
               <input type="file" id="fileImportSvg" accept=".svg,image/svg+xml" hidden />
             </div>
 
-            <!-- Pro Auto-Tracer Box -->
+            <!-- Auto-Draw Vectorizer Box -->
             <div class="sub-box trace-box">
               <div class="sub-header-row">
                 <span class="sub-title">Auto-Draw Vectorizer</span>
@@ -1056,7 +1117,7 @@
 
               <div class="field-row">
                 <label for="rngTraceSens"
-                  title="Higher = detects fainter strokes, soft pencil lines, and fine details">Sensitivity</label>
+                  title="Higher detects fainter strokes, soft pencil lines, and fine details">Sensitivity</label>
                 <input type="range" id="rngTraceSens" min="5" max="99" step="1" value="72" />
                 <span class="val-pill mono" id="lblTraceSens">72%</span>
               </div>
@@ -1076,7 +1137,7 @@
 
               <div class="field-row">
                 <label for="rngTraceSimplify"
-                  title="Lower = keeps every subtle curve; Higher = smoother, fewer segments">Curve Smoothing</label>
+                  title="Lower keeps every subtle curve; higher produces smoother, fewer segments">Smoothing</label>
                 <input type="range" id="rngTraceSimplify" min="0.2" max="3.5" step="0.05" value="0.65" />
                 <span class="val-pill mono" id="lblTraceSimplify">0.65px</span>
               </div>
@@ -1134,13 +1195,13 @@
               <div class="field-row">
                 <label for="selTraceLayer" title="Target layer for traced shapes">Layer</label>
                 <select id="selTraceLayer">
-                  <option value="draw">→ Drawn Layer</option>
-                  <option value="base">→ Base Layer</option>
+                  <option value="draw">Drawn Layer</option>
+                  <option value="base">Base Layer</option>
                 </select>
               </div>
 
               <div class="btn-row">
-                <label class="toggle-chip" style="flex: 1;"
+                <label class="toggle-chip flex-1"
                   title="Drag box corners on the canvas to trace only a cropped region of the image">
                   <input type="checkbox" id="chkTraceCropMode" />
                   <span>Crop Trace Area</span>
@@ -1160,7 +1221,7 @@
                   <span>Replace Last</span>
                 </label>
                 <label class="toggle-chip"
-                  title="Invert image brightness (use for white/light lines on a dark background)">
+                  title="Invert image brightness (use for white or light lines on a dark background)">
                   <input type="checkbox" id="chkTraceInvert" />
                   <span>Invert B/W</span>
                 </label>
@@ -1171,16 +1232,14 @@
               </div>
 
               <div class="btn-row">
-                <button id="btnAutoTrace" class="btn btn-sm btn-primary" style="flex: 1" disabled>Auto-Draw Image →
-                  Reticle</button>
-                <button id="btnUndoTrace" class="btn btn-sm btn-ghost" title="Remove last Auto-Draw trace" disabled>↩
-                  Undo</button>
+                <button id="btnAutoTrace" class="btn btn-sm btn-primary flex-1" disabled>Auto-Draw to Reticle</button>
+                <button id="btnUndoTrace" class="btn btn-sm btn-ghost" title="Remove last Auto-Draw trace" disabled>Undo</button>
               </div>
             </div>
           </div>
         </details>
 
-        <!-- 3. Reticle Layers & Static Crosshair Synthesis -->
+        <!-- 5. Reticle Layers & Static Crosshair Synthesis -->
         <details class="panel" open>
           <summary class="panel-header">Reticle Layers &amp; Static Base</summary>
           <div class="panel-body">
@@ -1190,13 +1249,37 @@
                 <span class="layer-dot base-dot"></span>
                 <span class="layer-name">Base / Uploaded .blk</span>
                 <span class="layer-count mono" id="baseCount">0</span>
-                <button id="btnBaseVis" class="icon-mini active" title="Toggle Base Layer Visibility">👁</button>
-                <button id="btnBaseLock" class="icon-mini"
-                  title="Lock Base Layer so you can draw safely on top">🔓</button>
+                <button id="btnBaseVis" class="icon-mini active" aria-label="Toggle Base Layer visibility"
+                  aria-pressed="true" title="Toggle Base Layer Visibility">
+                  <svg class="icon-on" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                  <svg class="icon-off" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.8 21.8 0 0 1 5.06-5.94" />
+                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19" />
+                    <line x1="1" y1="1" x2="23" y2="23" />
+                  </svg>
+                </button>
+                <button id="btnBaseLock" class="icon-mini" aria-label="Lock Base Layer" aria-pressed="false"
+                  title="Lock Base Layer so you can draw safely on top">
+                  <svg class="icon-on" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="4" y="11" width="16" height="10" rx="2" />
+                    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                  </svg>
+                  <svg class="icon-off" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="4" y="11" width="16" height="10" rx="2" />
+                    <path d="M8 11V7a4 4 0 0 1 7.8-1.2" />
+                  </svg>
+                </button>
               </div>
               <div class="layer-actions">
                 <div class="field-row">
-                  <label title="Include Base Layer shapes when saving/exporting .blk">
+                  <label title="Include Base Layer shapes when saving or exporting .blk">
                     <input type="checkbox" id="chkExportBase" checked />
                     <span>Include Base in Export</span>
                   </label>
@@ -1207,13 +1290,13 @@
                 </div>
                 <div class="field-row">
                   <select id="selStaticTemplate"
-                    title="Generate static crosshair/HUD lines so dynamic presets can be drawn over">
+                    title="Generate static crosshair and HUD lines so dynamic presets can be drawn over">
                     <option value="auto">Static: Auto From File</option>
                     <option value="standard">Static: Standard Crosshair</option>
                     <option value="ariete">Static: Ariete + HUD</option>
                   </select>
                   <button id="btnBakeStatic" class="btn btn-xs btn-secondary"
-                    title="Add static crosshair &amp; HUD lines into Base Layer">+ Static Sight</button>
+                    title="Add static crosshair and HUD lines into Base Layer">Add Static Sight</button>
                 </div>
                 <div class="compact-transform">
                   <input type="number" id="numBaseShiftX" value="0" step="0.01" title="Shift X" placeholder="dX" />
@@ -1237,8 +1320,33 @@
                 <span class="layer-dot draw-dot"></span>
                 <span class="layer-name">Drawn Art Overlay</span>
                 <span class="layer-count mono" id="drawCount">0</span>
-                <button id="btnDrawVis" class="icon-mini active" title="Toggle Drawn Layer Visibility">👁</button>
-                <button id="btnDrawLock" class="icon-mini" title="Lock Drawn Layer">🔓</button>
+                <button id="btnDrawVis" class="icon-mini active" aria-label="Toggle Drawn Layer visibility"
+                  aria-pressed="true" title="Toggle Drawn Layer Visibility">
+                  <svg class="icon-on" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                  <svg class="icon-off" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.8 21.8 0 0 1 5.06-5.94" />
+                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19" />
+                    <line x1="1" y1="1" x2="23" y2="23" />
+                  </svg>
+                </button>
+                <button id="btnDrawLock" class="icon-mini" aria-label="Lock Drawn Layer" aria-pressed="false"
+                  title="Lock Drawn Layer">
+                  <svg class="icon-on" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="4" y="11" width="16" height="10" rx="2" />
+                    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                  </svg>
+                  <svg class="icon-off" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="4" y="11" width="16" height="10" rx="2" />
+                    <path d="M8 11V7a4 4 0 0 1 7.8-1.2" />
+                  </svg>
+                </button>
               </div>
               <div class="layer-actions">
                 <div class="btn-row">
@@ -1256,7 +1364,7 @@
                 <span class="mono muted-note" id="limitMeterLabel">0 / 8000</span>
               </div>
               <div class="meter-track">
-                <div class="meter-fill" id="limitMeterFill" style="width: 0%"></div>
+                <div class="meter-fill" id="limitMeterFill"></div>
               </div>
               <div class="field-row">
                 <label for="rngOptDetail"
@@ -1276,16 +1384,16 @@
                 </label>
               </div>
               <div class="btn-row">
-                <button id="btnOptimizeAll" class="btn btn-xs btn-primary" style="flex: 1"
+                <button id="btnOptimizeAll" class="btn btn-xs btn-primary flex-1"
                   title="Optimize sight geometry at the selected Detail Kept level">Optimize Sight</button>
                 <button id="btnUndoOptimize" class="btn btn-xs btn-ghost" title="Restore original un-optimized geometry"
-                  disabled>↩ Undo Optimize</button>
+                  disabled>Undo Optimize</button>
               </div>
             </div>
           </div>
         </details>
 
-        <!-- 4. Selected Elements Inspector -->
+        <!-- 6. Selected Elements Inspector -->
         <details class="panel" id="selectionPanel" open>
           <summary class="panel-header">
             <span>Selection &amp; CAD</span>
@@ -1296,8 +1404,8 @@
               mirror, radial-clone, or convert.</div>
             <div id="selControls" hidden>
               <div class="btn-row">
-                <button id="btnSelToDraw" class="btn btn-xs btn-secondary">→ Drawn</button>
-                <button id="btnSelToBase" class="btn btn-xs btn-secondary">→ Base</button>
+                <button id="btnSelToDraw" class="btn btn-xs btn-secondary">To Drawn</button>
+                <button id="btnSelToBase" class="btn btn-xs btn-secondary">To Base</button>
                 <button id="btnSelCenterOrigin" class="btn btn-xs btn-ghost"
                   title="Center selection at sight origin (0,0)">Center (0,0)</button>
               </div>
@@ -1307,7 +1415,7 @@
                 <button id="btnSelMirrorY" class="btn btn-xs btn-secondary"
                   title="Clone selection mirrored across Y=0">Mirror Copy Y</button>
               </div>
-              <div class="field-row">
+              <div class="field-row field-row-checks">
                 <label title="Moves vertically with ballistic range injection (move:b=true)"><input type="checkbox"
                     id="chkSelMove" /> <span>move:b</span></label>
                 <label title="Use angular thousandths/mils coordinates (thousandth:b=true)"><input type="checkbox"
@@ -1334,7 +1442,7 @@
                   </div>
                 </div>
                 <div class="field-row">
-                  <label>Angle° / Speed</label>
+                  <label>Angle / Speed</label>
                   <div class="dual-inputs">
                     <input type="number" id="numSelRadAngle" value="" step="1" placeholder="deg"
                       title="Initial radialAngle:r (degrees CCW)" />
@@ -1349,10 +1457,9 @@
                   <input type="number" id="numSelRadMult" value="20.64" step="0.1" />
                   <button id="btnSelRadSyncRigid" class="btn btn-xs btn-ghost"
                     title="Compute radialMoveSpeed = Rigid Mult × distance from radialCenter for each selected item">Sync
-                    by Radius</button>
+                    Radius</button>
                 </div>
-                <button id="btnSelRadApply" class="btn btn-xs btn-secondary full-width">Apply Radial to
-                  Selection</button>
+                <button id="btnSelRadApply" class="btn btn-xs btn-secondary full-width">Apply Radial to Selection</button>
               </div>
               <div class="field-row">
                 <label>Shift dX/dY</label>
@@ -1363,7 +1470,7 @@
                 <button id="btnSelMoveApply" class="btn btn-xs btn-secondary">Go</button>
               </div>
               <div class="field-row">
-                <label>Scale / Rot°</label>
+                <label>Scale / Rot</label>
                 <div class="dual-inputs">
                   <input type="number" id="numSelScale" value="1" step="0.05" min="0.05" title="Scale factor" />
                   <input type="number" id="numSelRot" value="0" step="15" title="Rotate degrees" />
@@ -1397,10 +1504,9 @@
                   <button id="btnSimplifySelected" class="btn btn-xs btn-primary"
                     title="Simplify selected lines using the Detail Kept slider">Simplify Selected</button>
                   <button id="btnUndoSelOptimize" class="btn btn-xs btn-ghost" title="Undo selection simplification"
-                    disabled>↩ Undo</button>
+                    disabled>Undo</button>
                   <button id="btnSelectConnected" class="btn btn-xs btn-secondary"
-                    title="Expand selection to all connected line segments (or double-click a line)">Select
-                    Chain</button>
+                    title="Expand selection to all connected line segments (or double-click a line)">Select Chain</button>
                 </div>
                 <div class="btn-row">
                   <button id="btnSmoothSelected" class="btn btn-xs btn-secondary"
@@ -1410,9 +1516,9 @@
                 </div>
                 <div class="btn-row">
                   <button id="btnLinesToQuads" class="btn btn-xs btn-secondary"
-                    title="Convert selected thin lines into miter-joined filled quads">Lines → Quads</button>
+                    title="Convert selected thin lines into miter-joined filled quads">Lines to Quads</button>
                   <button id="btnQuadsToLines" class="btn btn-xs btn-secondary"
-                    title="Convert selected filled quads into wireframe outline lines">Quads → Lines</button>
+                    title="Convert selected filled quads into wireframe outline lines">Quads to Lines</button>
                 </div>
               </div>
 
@@ -1421,7 +1527,7 @@
           </div>
         </details>
 
-        <!-- 5. Sight Global Settings -->
+        <!-- 7. Sight Global Settings -->
         <details class="panel">
           <summary class="panel-header">Sight Global Settings (CDK)</summary>
           <div class="panel-body">
@@ -1501,7 +1607,7 @@
               <div class="sub-title" title="Required by War Thunder when placing sights in UserSights/all_tanks/">
                 matchExpClass (all_tanks)</div>
               <div class="toggle-grid">
-                <label class="toggle-chip" title="exp_tank:b=yes (Light &amp; Medium Tanks / MBTs)">
+                <label class="toggle-chip" title="exp_tank:b=yes (Light and Medium Tanks / MBTs)">
                   <input type="checkbox" id="chkExpTank" checked />
                   <span>Tanks / MBT</span>
                 </label>
@@ -1544,10 +1650,16 @@
         </div>
         <div class="topbar-group">
           <select id="selRawModalTarget" title="Inspect either the Reticle file or the HUD Preset file">
-            <option value="sight">Reticle (_reticle.blk → all_tanks / &lt;tank&gt;)</option>
-            <option value="hud_preset">HUD Preset (_preset.blk → tank_sight_presets)</option>
+            <option value="sight">Reticle (_reticle.blk — all_tanks / &lt;tank&gt;)</option>
+            <option value="hud_preset">HUD Preset (_preset.blk — tank_sight_presets)</option>
           </select>
-          <button id="btnCloseModal" class="btn btn-icon" title="Close" aria-label="Close modal">✕</button>
+          <button id="btnCloseModal" class="btn btn-icon" title="Close" aria-label="Close modal">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
         </div>
       </div>
       <div class="modal-body">
@@ -1564,93 +1676,132 @@
 
   <!-- Quick Usage & War Thunder Sight Guide Modal -->
   <div class="modal-backdrop" id="guideModal" role="dialog" aria-modal="true" aria-labelledby="guideModalTitle" hidden>
-    <div class="modal-dialog" style="max-width: 780px;">
+    <div class="modal-dialog modal-dialog-guide">
       <div class="modal-header">
         <div class="modal-title">
-          <strong id="guideModalTitle" class="title-3">WT Reticle Studio Pro: Quick Guide &amp; War Thunder
-            Setup</strong>
+          <strong id="guideModalTitle" class="title-3">WT Reticle Studio — Quick Guide &amp; War Thunder Setup</strong>
           <span class="mono muted-note">Read README.md for full documentation</span>
         </div>
-        <button id="btnCloseGuide" class="btn btn-icon" title="Close" aria-label="Close guide">✕</button>
+        <button id="btnCloseGuide" class="btn btn-icon" title="Close" aria-label="Close guide">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
       </div>
-      <div class="modal-body" style="overflow-y: auto;">
-        <h4>1. Example Sights &amp; Auto Discovery in <code>sights/</code></h4>
-        <p>
-          The <code>sights/</code> folder includes ready to use example sights and acts as a live library. Drop any
-          <code>.blk</code> file into <code>sights/</code> and run <code>Start-ReticleStudio.bat</code> (or click
-          <strong>Link sights/</strong> in the top bar) to discover every sight in the dropdown.
-        </p>
-        <h4>2. Drawing Over Existing Sights</h4>
-        <p>
-          Select any sight from <code>sights/</code> or click <strong>Overlay .blk</strong>. Classic preset files
-          synthesize their static crosshair and range scale into the <strong>Base Layer</strong>. Lock the Base Layer
-          and draw your custom artwork on the <strong>Drawn Art Overlay</strong> layer.
-        </p>
-        <h4>3. Reticles vs. Tank Sight HUD Presets (Two File Architecture)</h4>
-        <p>
-          War Thunder separates custom sights into <strong>two distinct <code>.blk</code> files in two separate
+      <div class="modal-body modal-body-scroll">
+        <section class="guide-section">
+          <h4>1. Example Sights &amp; Auto Discovery in <code>sights/</code></h4>
+          <p>
+            The <code>sights/</code> folder includes ready-to-use example sights and acts as a live library. Drop any
+            <code>.blk</code> file into <code>sights/</code> and run <code>Start-ReticleStudio.bat</code> (or click
+            <strong>Link sights/</strong> in the top bar) to discover every sight in the dropdown.
+          </p>
+        </section>
+
+        <section class="guide-section">
+          <h4>2. Drawing Over Existing Sights</h4>
+          <p>
+            Select any sight from <code>sights/</code> or click <strong>Overlay .blk</strong>. Classic preset files
+            synthesize their static crosshair and range scale into the <strong>Base Layer</strong>. Lock the Base Layer
+            and draw your custom artwork on the <strong>Drawn Art Overlay</strong> layer.
+          </p>
+        </section>
+
+        <section class="guide-section">
+          <h4>3. Reticles vs. Tank Sight HUD Presets (Two-File Architecture)</h4>
+          <p>
+            War Thunder separates custom sights into <strong>two distinct <code>.blk</code> files in two separate
             folders</strong> (HUD settings placed inside <code>all_tanks</code> or <code>&lt;tank-ID&gt;</code> sight
-          files are ignored by the game):<br />
-          • <strong><code>&lt;filename&gt;_reticle.blk</code></strong>: Contains only the drawn reticle geometry
-          (<code>drawLines</code>, <code>drawQuads</code>, <code>drawCircles</code>, <code>drawTexts</code>,
-          <code>crosshair_distances</code>, <code>matchExpClass</code>) and goes into <code>UserSights\all_tanks\</code>
-          or <code>UserSights\&lt;tank-ID&gt;\</code>.<br />
-          • <strong><code>&lt;filename&gt;_preset.blk</code></strong>: Contains the 1920x1080 HUD widgets
-          (<code>rangefinder</code>, <code>turret</code>, <code>fov</code>, <code>gunReady</code>,
-          <code>bulletType</code>), 4 mode optic colors (Day, Illum, NVG, Thermal), <code>reticle</code> thickness and
-          font overrides, and <code>crosshair:t="&lt;filename&gt;_reticle"</code> (linking it automatically to your
-          reticle file), and goes into <code>UserSights\tank_sight_presets\</code>.<br />
-          Clicking the primary <strong>Save .blk</strong> button in the top right corner (or pressing
-          <code>Ctrl + S</code>) automatically exports both companion files whenever both reticle geometry and HUD
-          preset settings are present. If only reticle shapes exist, it automatically exports only
-          <code>_reticle.blk</code>; if only HUD widgets exist, it exports only <code>_preset.blk</code>. Dedicated
-          export buttons also remain available in <strong>Tank Sight Preset (HUD)</strong>.
-        </p>
-        <h4>4. Auto Drawing Images &amp; Importing .svg Art</h4>
-        <p>
-          Click <strong>Ref Image</strong> (or drag and drop a PNG, JPG, or WebP onto the canvas), or click
-          <strong>Import .svg</strong> to convert crisp SVG vector paths and <code>&lt;text&gt;</code> or
-          <code>&lt;foreignObject&gt;</code> labels directly without rasterizing. In <strong>Ref Image &amp; Pro
-            Auto-Draw</strong>, choose <strong>Smart Line Art (Pure Centerline)</strong> for junction clean single
-          strokes across crossings, or <strong>Line Art + Solid Fills (Smart Hybrid)</strong> to fill thick eyes and
-          shadows as true hole preserving <code>drawQuads</code> alongside crisp strokes. Use <strong>Variable-Width
+            files are ignored by the game):
+          </p>
+          <ul class="guide-list">
+            <li>
+              <strong><code>&lt;filename&gt;_reticle.blk</code></strong>: Contains only the drawn reticle geometry
+              (<code>drawLines</code>, <code>drawQuads</code>, <code>drawCircles</code>, <code>drawTexts</code>,
+              <code>crosshair_distances</code>, <code>matchExpClass</code>) and goes into
+              <code>UserSights\all_tanks\</code> or <code>UserSights\&lt;tank-ID&gt;\</code>.
+            </li>
+            <li>
+              <strong><code>&lt;filename&gt;_preset.blk</code></strong>: Contains the 1920x1080 HUD widgets
+              (<code>rangefinder</code>, <code>turret</code>, <code>fov</code>, <code>gunReady</code>,
+              <code>bulletType</code>), 4-mode optic colors (Day, Illum, NVG, Thermal), <code>reticle</code> thickness
+              and font overrides, and <code>crosshair:t="&lt;filename&gt;_reticle"</code> (linking it automatically to
+              your reticle file), and goes into <code>UserSights\tank_sight_presets\</code>.
+            </li>
+          </ul>
+          <p>
+            Clicking the primary <strong>Save .blk</strong> button in the top right corner (or pressing
+            <code>Ctrl + S</code>) automatically exports both companion files whenever both reticle geometry and HUD
+            preset settings are present. If only reticle shapes exist, it exports only <code>_reticle.blk</code>; if
+            only HUD widgets exist, it exports only <code>_preset.blk</code>. Dedicated export buttons also remain
+            available in <strong>Tank Sight Preset (HUD)</strong>.
+          </p>
+        </section>
+
+        <section class="guide-section">
+          <h4>4. Auto-Drawing Images &amp; Importing .svg Art</h4>
+          <p>
+            Click <strong>Ref Image</strong> (or drag and drop a PNG, JPG, or WebP onto the canvas), or click
+            <strong>Import .svg</strong> to convert crisp SVG vector paths and <code>&lt;text&gt;</code> or
+            <code>&lt;foreignObject&gt;</code> labels directly without rasterizing. In <strong>Ref Image &amp;
+            Auto-Draw</strong>, choose <strong>Smart Line Art (Pure Centerline)</strong> for junction-clean single
+            strokes across crossings, or <strong>Line Art + Solid Fills (Smart Hybrid)</strong> to fill thick eyes and
+            shadows as true hole-preserving <code>drawQuads</code> alongside crisp strokes. Use <strong>Variable-Width
             Ink</strong> for tapered calligraphic ribbons, toggle <strong>Crop Trace Area</strong> to isolate part of an
-          image, and switch <strong>Preview</strong> to <strong>Ink Mask + Vectors</strong> to fine tune
-          <strong>Sensitivity</strong> and <strong>Spur Trim</strong> before clicking <strong>Auto-Draw Image →
+            image, and switch <strong>Preview</strong> to <strong>Ink Mask + Vectors</strong> to fine-tune
+            <strong>Sensitivity</strong> and <strong>Spur Trim</strong> before clicking <strong>Auto-Draw to
             Reticle</strong>.
-        </p>
-        <h4>5. Optimizing Sight Complexity</h4>
-        <p>
-          Use the <strong>Detail Kept (5% to 99%)</strong> slider in <strong>Sight Optimizer &amp; Complexity</strong>
-          to smoothly reduce line and quad counts while staying inside War Thunder engine limits. Click <strong>Undo
+          </p>
+        </section>
+
+        <section class="guide-section">
+          <h4>5. Optimizing Sight Complexity</h4>
+          <p>
+            Use the <strong>Detail Kept (5% to 99%)</strong> slider in <strong>Sight Optimizer &amp; Complexity</strong>
+            to smoothly reduce line and quad counts while staying inside War Thunder engine limits. Click <strong>Undo
             Optimize</strong> anytime to restore full detail.
-        </p>
-        <h4>6. Circular Rangefinders (TZF Style Radial Dials) &amp; Range Preview</h4>
-        <p>
-          Open <strong>Circular Rangefinder (Radial)</strong> in the right sidebar to build native War Thunder radial
-          scales (<code>ballistics { bullet { radial:b=yes } }</code> or top level <code>radial:b=yes</code>), or assign
-          per element <code>moveRadial:b=yes</code> under <strong>Selection &amp; CAD</strong>. Click <strong>Range
-            Preview</strong> in the top bar to scrub or animate 0 to 4000 m zeroing, optic zoom, and rangefinder or
-          reload HUD simulation.
-        </p>
-        <h4>7. Installing Your Files in War Thunder &amp; Troubleshooting</h4>
-        <p style="margin-bottom: 0;">
-          When saving both files (ensure filenames <strong>have no spaces</strong>):<br />
-          1. Place <strong><code>&lt;filename&gt;_reticle.blk</code></strong> inside:<br />
-          &nbsp;&nbsp;• All ground vehicles:
-          <code>C:\Users\&lt;username&gt;\Documents\My Games\WarThunder\Saves\&lt;player-ID&gt;\production\UserSights\all_tanks\&lt;filename&gt;_reticle.blk</code><br />
-          &nbsp;&nbsp;• Or specific vehicle:
-          <code>C:\Users\&lt;username&gt;\Documents\My Games\WarThunder\Saves\&lt;player-ID&gt;\production\UserSights\&lt;tank-ID&gt;\&lt;filename&gt;_reticle.blk</code><br />
-          2. Place <strong><code>&lt;filename&gt;_preset.blk</code></strong> inside:<br />
-          &nbsp;&nbsp;• HUD Presets folder:
-          <code>C:\Users\&lt;username&gt;\Documents\My Games\WarThunder\Saves\&lt;player-ID&gt;\production\UserSights\tank_sight_presets\&lt;filename&gt;_preset.blk</code><br />
-          3. In War Thunder (<strong>Options → Common Battle Settings → Sight settings</strong>), select
-          <strong><code>&lt;filename&gt;_preset</code></strong> under <strong>Choose preset</strong> (which
-          automatically loads <code>&lt;filename&gt;_reticle</code> under <strong>Reticle</strong>).<br />
-          <strong>Troubleshooting:</strong> <code>Alt + F9</code> to reload sights in game most probably will not work
-          (a known War Thunder limitation). <strong>Restart the game</strong> after adding or editing a sight, and
-          ensure filenames contain <strong>no spaces</strong>.
-        </p>
+          </p>
+        </section>
+
+        <section class="guide-section">
+          <h4>6. Circular Rangefinders (TZF Style Radial Dials) &amp; Range Preview</h4>
+          <p>
+            Open <strong>Circular Rangefinder (Radial)</strong> in the right sidebar to build native War Thunder radial
+            scales (<code>ballistics { bullet { radial:b=yes } }</code> or top-level <code>radial:b=yes</code>), or
+            assign per-element <code>moveRadial:b=yes</code> under <strong>Selection &amp; CAD</strong>. Click
+            <strong>Range Preview</strong> in the viewport bar to scrub or animate 0 to 4000 m zeroing, optic zoom, and
+            rangefinder or reload HUD simulation.
+          </p>
+        </section>
+
+        <section class="guide-section">
+          <h4>7. Installing Your Files in War Thunder &amp; Troubleshooting</h4>
+          <p>When saving both files (ensure filenames <strong>have no spaces</strong>):</p>
+          <ol class="guide-list">
+            <li>
+              Place <strong><code>&lt;filename&gt;_reticle.blk</code></strong> inside all ground vehicles
+              (<code>C:\Users\&lt;username&gt;\Documents\My Games\WarThunder\Saves\&lt;player-ID&gt;\production\UserSights\all_tanks\&lt;filename&gt;_reticle.blk</code>)
+              or a specific vehicle
+              (<code>C:\Users\&lt;username&gt;\Documents\My Games\WarThunder\Saves\&lt;player-ID&gt;\production\UserSights\&lt;tank-ID&gt;\&lt;filename&gt;_reticle.blk</code>).
+            </li>
+            <li>
+              Place <strong><code>&lt;filename&gt;_preset.blk</code></strong> inside the HUD presets folder:
+              <code>C:\Users\&lt;username&gt;\Documents\My Games\WarThunder\Saves\&lt;player-ID&gt;\production\UserSights\tank_sight_presets\&lt;filename&gt;_preset.blk</code>.
+            </li>
+            <li>
+              In War Thunder (<strong>Options, Common Battle Settings, Sight settings</strong>), select
+              <strong><code>&lt;filename&gt;_preset</code></strong> under <strong>Choose preset</strong>, which
+              automatically loads <code>&lt;filename&gt;_reticle</code> under <strong>Reticle</strong>.
+            </li>
+          </ol>
+          <p class="guide-note">
+            <strong>Troubleshooting:</strong> <code>Alt + F9</code> to reload sights in-game will usually not work
+            (a known War Thunder limitation). <strong>Restart the game</strong> after adding or editing a sight, and
+            ensure filenames contain <strong>no spaces</strong>.
+          </p>
+        </section>
       </div>
       <div class="modal-footer modal-footer-between">
         <span class="credits-inline muted-note">Credits: <a href="https://github.com/joshua-cislini" target="_blank"
@@ -1663,13 +1814,19 @@
   <!-- Import / Complexity Advisory & Confirmation Modal -->
   <div class="modal-backdrop" id="importAdvisoryModal" role="dialog" aria-modal="true"
     aria-labelledby="importAdvisoryTitle" hidden>
-    <div class="modal-dialog" style="max-width: 560px; height: auto; max-height: 86vh;">
+    <div class="modal-dialog modal-dialog-advisory">
       <div class="modal-header">
         <div class="modal-title">
           <strong id="importAdvisoryTitle" class="title-3">Drawing Import Advisory</strong>
           <span class="mono muted-note" id="importAdvisorySubtitle">Review before continuing</span>
         </div>
-        <button id="btnCloseAdvisory" class="btn btn-icon" title="Cancel" aria-label="Close advisory">✕</button>
+        <button id="btnCloseAdvisory" class="btn btn-icon" title="Cancel" aria-label="Close advisory">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
       </div>
       <div class="modal-body advisory-modal-body" id="importAdvisoryBody"></div>
       <div class="modal-footer advisory-modal-footer">
@@ -1693,7 +1850,7 @@
         <span class="val-pill mono" id="taskProgressPct">0%</span>
       </div>
       <div class="progress-track">
-        <div class="progress-fill" id="taskProgressBar" style="width: 0%;"></div>
+        <div class="progress-fill" id="taskProgressBar"></div>
       </div>
     </div>
   </div>
