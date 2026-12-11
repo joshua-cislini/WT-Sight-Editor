@@ -364,6 +364,22 @@
             Click or drag to select, Shift+Click multi-select, drag handles to scale or rotate, arrow keys nudge
           </div>
 
+          <div class="debug-perf-widget mono" id="debugPerfWidget" hidden aria-live="off">
+            <div class="debug-perf-head">
+              <span class="debug-perf-fps" id="dbgFps">-- FPS</span>
+              <span class="debug-perf-path" id="dbgPath">Idle</span>
+            </div>
+            <div class="debug-perf-grid">
+              <span class="debug-perf-k">Frame</span><span class="debug-perf-v" id="dbgFrame">0.00 ms</span>
+              <span class="debug-perf-k">Vec Cache</span><span class="debug-perf-v" id="dbgVecCache">--</span>
+              <span class="debug-perf-k">Sel Layer</span><span class="debug-perf-v" id="dbgSelCache">Idle</span>
+              <span class="debug-perf-k">Primitives</span><span class="debug-perf-v" id="dbgPrims">0</span>
+              <span class="debug-perf-k">Canvas</span><span class="debug-perf-v" id="dbgCanvas">--</span>
+              <span class="debug-perf-k">Canvas RAM</span><span class="debug-perf-v" id="dbgVram">0.0 MB</span>
+              <span class="debug-perf-k" id="dbgHeapLabel">JS Heap</span><span class="debug-perf-v" id="dbgHeap">N/A</span>
+            </div>
+          </div>
+
           <div class="drop-overlay" id="dropOverlay" hidden>
             <div class="drop-box">
               <strong>Drop .blk Sight or Reference Image</strong>
@@ -459,6 +475,13 @@
             </div>
             <div class="v-sep"></div>
             <span class="hud-item mono" id="hudStats">L: 0 | Q: 0 | C: 0 | T: 0</span>
+            <div class="v-sep"></div>
+            <button id="btnDebugStats" class="hud-btn" aria-pressed="false" title="Toggle Performance Telemetry (FPS, Frame Time, Caches, Memory)">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+              </svg>
+              <span>Perf</span>
+            </button>
           </div>
         </main>
       </div>

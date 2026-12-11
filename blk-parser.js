@@ -14,6 +14,12 @@
 
   function formatNum(n) {
     if (!Number.isFinite(n)) return '0';
+    if (n === 0) return '0';
+    const abs = n < 0 ? -n : n;
+    if (abs < 1e9 && abs >= 1e-7) {
+      const rounded = Math.round(n * 1e7) / 1e7;
+      return rounded === 0 ? '0' : String(rounded);
+    }
     const rounded = Math.round(n * 1e7) / 1e7;
     if (Object.is(rounded, -0) || rounded === 0) return '0';
     let s = rounded.toFixed(7);
@@ -30,10 +36,32 @@
   }
 
   function parseNums(val) {
-    return String(val)
-      .split(',')
-      .map((s) => parseFloat(s.trim()))
-      .filter((n) => Number.isFinite(n));
+    const s = String(val);
+    const len = s.length;
+    const out = [];
+    let start = 0;
+    while (start <= len) {
+      let comma = s.indexOf(',', start);
+      if (comma === -1) comma = len;
+      const num = parseFloat(s.slice(start, comma));
+      if (Number.isFinite(num)) out.push(num);
+      start = comma + 1;
+    }
+    return out;
+  }
+
+  function isAsciiSpace(code) {
+    return code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12;
+  }
+
+  function isIdentChar(code) {
+    return (
+      (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      code === 95 ||
+      code === 46
+    );
   }
 
   function clampByte(n, fallback = 255) {
@@ -147,15 +175,16 @@
   }
 
   function stripComments(text) {
-    let out = '';
+    if (text.indexOf('//') === -1 && text.indexOf('/*') === -1) return text;
+    const parts = [];
+    const len = text.length;
+    let segStart = 0;
     let inQuote = null;
-    for (let i = 0; i < text.length; i++) {
+    for (let i = 0; i < len; i++) {
       const ch = text[i];
-      const next = text[i + 1];
       if (inQuote) {
-        out += ch;
-        if (ch === '\\' && i + 1 < text.length) {
-          out += text[++i];
+        if (ch === '\\' && i + 1 < len) {
+          i++;
           continue;
         }
         if (ch === inQuote) inQuote = null;
@@ -164,23 +193,26 @@
       const closeQ = getCloseQuote(ch);
       if (closeQ) {
         inQuote = closeQ;
-        out += ch;
         continue;
       }
-      if (ch === '/' && next === '/') {
-        while (i < text.length && text[i] !== '\n') i++;
-        out += '\n';
+      if (ch === '/' && text[i + 1] === '/') {
+        if (i > segStart) parts.push(text.slice(segStart, i));
+        while (i < len && text[i] !== '\n') i++;
+        parts.push('\n');
+        segStart = i + 1;
         continue;
       }
-      if (ch === '/' && next === '*') {
+      if (ch === '/' && text[i + 1] === '*') {
+        if (i > segStart) parts.push(text.slice(segStart, i));
         i += 2;
-        while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++;
+        while (i < len && !(text[i] === '*' && text[i + 1] === '/')) i++;
         i++;
-        continue;
+        segStart = i + 1;
       }
-      out += ch;
     }
-    return out;
+    if (segStart === 0) return text;
+    if (segStart < len) parts.push(text.slice(segStart));
+    return parts.join('');
   }
 
   function stripChildBlocks(body) {
@@ -222,18 +254,31 @@
     return out;
   }
 
-  function parseKeyValueBody(body) {
-    const clean = stripComments(body);
-    const props = [];
-    let current = '';
+  function parseKeyValueBody(body, alreadyClean = false) {
+    const clean = alreadyClean ? body : stripComments(body);
+    const map = {};
+    const len = clean.length;
+    let stmtStart = 0;
     let inQuote = null;
 
-    for (let i = 0; i < clean.length; i++) {
+    const pushStmt = (raw) => {
+      const stmt = raw.trim();
+      if (!stmt) return;
+      const eqIdx = stmt.indexOf('=');
+      if (eqIdx === -1) return;
+      const lhs = stmt.slice(0, eqIdx).trim();
+      const rhs = stmt.slice(eqIdx + 1).trim();
+      const colonIdx = lhs.indexOf(':');
+      const key = colonIdx === -1 ? lhs : lhs.slice(0, colonIdx).trim();
+      const type = colonIdx === -1 ? '' : lhs.slice(colonIdx + 1).trim();
+      map[key] = { key, type, rawValue: rhs };
+    };
+
+    for (let i = 0; i < len; i++) {
       const ch = clean[i];
       if (inQuote) {
-        current += ch;
-        if (ch === '\\' && i + 1 < clean.length) {
-          current += clean[++i];
+        if (ch === '\\' && i + 1 < len) {
+          i++;
           continue;
         }
         if (ch === inQuote) inQuote = null;
@@ -242,47 +287,33 @@
       const closeQ = getCloseQuote(ch);
       if (closeQ) {
         inQuote = closeQ;
-        current += ch;
         continue;
       }
       if (ch === ';' || ch === '\n' || ch === '\r') {
-        const trimmed = current.trim();
-        if (trimmed) props.push(trimmed);
-        current = '';
-      } else {
-        current += ch;
+        if (i > stmtStart) pushStmt(clean.slice(stmtStart, i));
+        stmtStart = i + 1;
       }
     }
-    if (current.trim()) props.push(current.trim());
+    if (stmtStart < len) pushStmt(clean.slice(stmtStart));
 
-    const map = {};
-    for (const stmt of props) {
-      const eqIdx = stmt.indexOf('=');
-      if (eqIdx === -1) continue;
-      const lhs = stmt.slice(0, eqIdx).trim();
-      const rhs = stmt.slice(eqIdx + 1).trim();
-      const colonIdx = lhs.indexOf(':');
-      const key = colonIdx === -1 ? lhs : lhs.slice(0, colonIdx).trim();
-      const type = colonIdx === -1 ? '' : lhs.slice(colonIdx + 1).trim();
-      map[key] = { key, type, rawValue: rhs };
-    }
     return map;
   }
 
   function extractChildBlocks(body, expectedNames) {
     const clean = stripComments(body);
     const results = [];
+    const len = clean.length;
     let i = 0;
 
-    while (i < clean.length) {
-      while (i < clean.length && /\s/.test(clean[i])) i++;
-      if (i >= clean.length) break;
+    while (i < len) {
+      while (i < len && isAsciiSpace(clean.charCodeAt(i))) i++;
+      if (i >= len) break;
 
       const start = i;
-      while (i < clean.length && /[a-zA-Z0-9_.]/.test(clean[i])) i++;
+      while (i < len && isIdentChar(clean.charCodeAt(i))) i++;
       const name = clean.slice(start, i);
 
-      while (i < clean.length && /\s/.test(clean[i])) i++;
+      while (i < len && isAsciiSpace(clean.charCodeAt(i))) i++;
       if (clean[i] === '{') {
         const endBrace = findMatchingBrace(clean, i);
         const inner = clean.slice(i + 1, endBrace);
@@ -291,7 +322,7 @@
         }
         i = endBrace + 1;
       } else {
-        while (i < clean.length && clean[i] !== '\n' && clean[i] !== ';') i++;
+        while (i < len && clean[i] !== '\n' && clean[i] !== ';') i++;
         i++;
       }
     }
@@ -765,8 +796,8 @@
 
         if (item.name === 'drawLines') {
           const blocks = extractChildBlocks(item.body, ['line']);
-          for (const b of blocks) {
-            const props = parseKeyValueBody(b.body);
+          for (let bi = 0; bi < blocks.length; bi++) {
+            const props = parseKeyValueBody(blocks[bi].body, true);
             if (!props.line) continue;
             const coords = parseNums(props.line.rawValue);
             if (coords.length < 4) continue;
@@ -785,8 +816,8 @@
           }
         } else if (item.name === 'drawQuads') {
           const blocks = extractChildBlocks(item.body, ['quad']);
-          for (const b of blocks) {
-            const props = parseKeyValueBody(b.body);
+          for (let bi = 0; bi < blocks.length; bi++) {
+            const props = parseKeyValueBody(blocks[bi].body, true);
             if (!props.tl || !props.tr || !props.br || !props.bl) continue;
             const tl = parseNums(props.tl.rawValue);
             const tr = parseNums(props.tr.rawValue);
@@ -808,8 +839,8 @@
           }
         } else if (item.name === 'drawCircles') {
           const blocks = extractChildBlocks(item.body, ['circle']);
-          for (const b of blocks) {
-            const props = parseKeyValueBody(b.body);
+          for (let bi = 0; bi < blocks.length; bi++) {
+            const props = parseKeyValueBody(blocks[bi].body, true);
             const pos = props.pos ? parseNums(props.pos.rawValue) : [0, 0];
             const seg = props.segment ? parseNums(props.segment.rawValue) : [0, 360];
             const diameter = props.diameter ? parseFloat(props.diameter.rawValue) : 0.05;
@@ -831,8 +862,8 @@
           }
         } else if (item.name === 'drawTexts') {
           const blocks = extractChildBlocks(item.body, ['text']);
-          for (const b of blocks) {
-            const props = parseKeyValueBody(b.body);
+          for (let bi = 0; bi < blocks.length; bi++) {
+            const props = parseKeyValueBody(blocks[bi].body, true);
             const pos = props.pos ? parseNums(props.pos.rawValue) : [0, 0];
             const size = props.size ? parseFloat(props.size.rawValue) : 1;
             const align = props.align ? parseInt(props.align.rawValue, 10) : 0;
@@ -1576,7 +1607,22 @@
     return settings;
   }
 
+  function hasExtraElementProps(el) {
+    return !!(
+      el.highlight ||
+      el.center ||
+      el.centerPos ||
+      el.moveRadial ||
+      el.radialCenter ||
+      el.radialAngle !== undefined ||
+      el.radialMoveSpeed !== undefined ||
+      el.radialRadius ||
+      typeof el.drawUpward === 'boolean'
+    );
+  }
+
   function formatExtraElementProps(el) {
+    if (!hasExtraElementProps(el)) return '';
     let s = '';
     if (el.highlight) s += 'highlight:b=yes;';
     if (Array.isArray(el.centerPos) && el.centerPos.length >= 2) {
@@ -1714,64 +1760,83 @@
       }
     }
 
-    const filterFn = (item) => !(excludeBaseLayer && item.layer === 'base');
-    const exportLines = (doc.lines || []).filter(filterFn);
-    const exportQuads = (doc.quads || []).filter(filterFn);
-    const exportCircles = (doc.circles || []).filter(filterFn);
-    const exportTexts = (doc.texts || []).filter(filterFn);
+    const allLines = doc.lines || [];
+    const allQuads = doc.quads || [];
+    const allCircles = doc.circles || [];
+    const allTexts = doc.texts || [];
 
     linesOut.push('drawLines{');
-    for (const l of exportLines) {
+    for (let i = 0, len = allLines.length; i < len; i++) {
+      const l = allLines[i];
+      if (excludeBaseLayer && l.layer === 'base') continue;
       const isMove = !l.moveRadial && !!l.move;
       const th = l.thousandth ? 'thousandth:b=true;' : '';
-      const extra = formatExtraElementProps(l);
+      const extra = hasExtraElementProps(l) ? formatExtraElementProps(l) : '';
       linesOut.push(
         `  line {line:p4=${formatNum(l.x1)},${formatNum(l.y1)},${formatNum(l.x2)},${formatNum(l.y2)};move:b=${isMove ? 'true' : 'false'};${th}${extra}}`
       );
     }
     linesOut.push('}');
 
-    if (exportQuads.length > 0) {
-      linesOut.push('');
-      linesOut.push('drawQuads{');
-      for (const q of exportQuads) {
+    let hasQuads = false;
+    if (allQuads.length > 0) {
+      for (let i = 0, len = allQuads.length; i < len; i++) {
+        const q = allQuads[i];
+        if (excludeBaseLayer && q.layer === 'base') continue;
+        if (!hasQuads) {
+          linesOut.push('');
+          linesOut.push('drawQuads{');
+          hasQuads = true;
+        }
         const isMove = !q.moveRadial && !!q.move;
         const mv = isMove ? 'move:b=true;' : '';
         const th = q.thousandth ? 'thousandth:b=true;' : '';
-        const extra = formatExtraElementProps(q);
+        const extra = hasExtraElementProps(q) ? formatExtraElementProps(q) : '';
         linesOut.push(
           `  quad {tl:p2=${formatNum(q.tl.x)},${formatNum(q.tl.y)};tr:p2=${formatNum(q.tr.x)},${formatNum(q.tr.y)};br:p2=${formatNum(q.br.x)},${formatNum(q.br.y)};bl:p2=${formatNum(q.bl.x)},${formatNum(q.bl.y)};${mv}${th}${extra}}`
         );
       }
-      linesOut.push('}');
+      if (hasQuads) linesOut.push('}');
     }
 
-    if (exportCircles.length > 0) {
-      linesOut.push('');
-      linesOut.push('drawCircles{');
-      for (const c of exportCircles) {
+    let hasCircles = false;
+    if (allCircles.length > 0) {
+      for (let i = 0, len = allCircles.length; i < len; i++) {
+        const c = allCircles[i];
+        if (excludeBaseLayer && c.layer === 'base') continue;
+        if (!hasCircles) {
+          linesOut.push('');
+          linesOut.push('drawCircles{');
+          hasCircles = true;
+        }
         const isMove = !c.moveRadial && !!c.move;
         const th = c.thousandth ? 'thousandth:b=true;' : '';
-        const extra = formatExtraElementProps(c);
+        const extra = hasExtraElementProps(c) ? formatExtraElementProps(c) : '';
         linesOut.push(
           `  circle {segment:p2=${formatNum(c.startAngle)},${formatNum(c.endAngle)};pos:p2=${formatNum(c.x)},${formatNum(c.y)};diameter:r=${formatNum(c.diameter)};size:r=${formatNum(c.size)};move:b=${isMove ? 'true' : 'false'};${th}${extra}}`
         );
       }
-      linesOut.push('}');
+      if (hasCircles) linesOut.push('}');
     }
 
-    if (exportTexts.length > 0) {
-      linesOut.push('');
-      linesOut.push('drawTexts{');
-      for (const t of exportTexts) {
+    let hasTexts = false;
+    if (allTexts.length > 0) {
+      for (let i = 0, len = allTexts.length; i < len; i++) {
+        const t = allTexts[i];
+        if (excludeBaseLayer && t.layer === 'base') continue;
+        if (!hasTexts) {
+          linesOut.push('');
+          linesOut.push('drawTexts{');
+          hasTexts = true;
+        }
         const isMove = !t.moveRadial && !!t.move;
         const th = t.thousandth ? 'thousandth:b=true;' : '';
-        const extra = formatExtraElementProps(t);
+        const extra = hasExtraElementProps(t) ? formatExtraElementProps(t) : '';
         linesOut.push(
           `  text {text:t=${quoteStr(t.text)};align:i=${Math.round(t.align || 0)};pos:p2=${formatNum(t.x)},${formatNum(t.y)};move:b=${isMove ? 'true' : 'false'};size:r=${formatNum(t.size)};${extra}${th}}`
         );
       }
-      linesOut.push('}');
+      if (hasTexts) linesOut.push('}');
     }
 
     linesOut.push('');

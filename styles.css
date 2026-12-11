@@ -18,7 +18,7 @@
   --surface-2: #181b20;
   --surface-3: #20242b;
   --surface-4: #292e37;
-  --surface-glass: rgba(18, 20, 23, 0.90);
+  --surface-glass: rgba(18, 20, 23, 0.95);
   --backdrop-overlay: rgba(7, 8, 10, 0.78);
 
   /* Hairline Borders (6-14% white opacity) */
@@ -261,6 +261,7 @@ code {
   gap: var(--space-150);
   flex-shrink: 0;
   z-index: 20;
+  contain: layout style;
 }
 
 .topbar-group {
@@ -745,6 +746,7 @@ input[type="color"]:hover {
   flex-shrink: 0;
   overflow-y: auto;
   scrollbar-width: none;
+  contain: layout style;
 }
 
 .toolbar::-webkit-scrollbar {
@@ -847,6 +849,7 @@ input[type="color"]:hover {
   flex-shrink: 0;
   overflow-x: auto;
   scrollbar-width: none;
+  contain: layout style;
 }
 
 .stage-bar::-webkit-scrollbar {
@@ -1006,6 +1009,7 @@ input[type="color"]:hover {
   position: relative;
   overflow: hidden;
   background-color: var(--bg-stage);
+  contain: layout style paint;
 }
 
 #reticleCanvas {
@@ -1020,8 +1024,6 @@ input[type="color"]:hover {
   top: var(--space-150);
   left: var(--space-150);
   background-color: var(--surface-glass);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--border-default);
   color: var(--text-secondary);
   font-size: 12px;
@@ -1033,6 +1035,76 @@ input[type="color"]:hover {
   max-width: calc(100% - 24px);
 }
 
+/* Toggleable Performance & Debug Telemetry Overlay */
+.debug-perf-widget {
+  position: absolute;
+  top: var(--space-150);
+  right: var(--space-150);
+  z-index: 16;
+  min-width: 212px;
+  background-color: var(--surface-glass);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: var(--space-100) var(--space-150);
+  box-shadow: var(--shadow-overlay);
+  pointer-events: none;
+  font-size: 11px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  contain: layout style paint;
+}
+
+.debug-perf-widget[hidden] {
+  display: none;
+}
+
+.debug-perf-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-150);
+  padding-bottom: var(--space-50);
+  margin-bottom: var(--space-50);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.debug-perf-fps {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.debug-perf-fps.warn {
+  color: var(--warn-color);
+}
+
+.debug-perf-fps.low {
+  color: var(--danger);
+}
+
+.debug-perf-path {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.debug-perf-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: var(--space-150);
+  row-gap: var(--space-25);
+}
+
+.debug-perf-k {
+  color: var(--text-muted);
+}
+
+.debug-perf-v {
+  color: var(--text-main);
+  text-align: right;
+  white-space: nowrap;
+}
+
 /* Bottom Floating Viewport Telemetry HUD */
 .viewport-hud {
   position: absolute;
@@ -1040,8 +1112,6 @@ input[type="color"]:hover {
   left: 50%;
   transform: translateX(-50%);
   background-color: var(--surface-glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
   padding: var(--space-50) var(--space-150);
@@ -1133,8 +1203,6 @@ input[type="color"]:hover {
   z-index: 18;
   width: min(596px, calc(100% - 24px));
   background-color: var(--surface-glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
   padding: var(--space-100) var(--space-150);
@@ -1336,6 +1404,7 @@ input[type="color"]:hover {
 .panel {
   display: block;
   border-bottom: 1px solid var(--border-default);
+  contain: layout style;
 }
 
 @supports (interpolate-size: allow-keywords) {
