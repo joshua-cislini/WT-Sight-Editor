@@ -248,6 +248,7 @@
   let selectionBoundsCache = null;
   let selectionBoundsMilScale = 0;
   let selectionBoundsDrop = NaN;
+  let inSelOptimize = false;
 
   const vectorCache = {
     valid: false,
@@ -301,7 +302,9 @@
     fastQuality: false,
     themeKey: '',
     milScale: 0,
-    dropCanvas: NaN
+    dropCanvas: NaN,
+    lineWidthPx: 0,
+    fontMult: 0
   };
 
   function refreshCanvasRect() {
@@ -506,6 +509,10 @@
       selectionSetVersion++;
       activeDragCache.valid = false;
       activeDragCache.dirty = true;
+      if (!inSelOptimize && state.selOptimizerBaseline) {
+        state.selOptimizerBaseline = null;
+        if ($('btnUndoSelOptimize')) $('btnUndoSelOptimize').disabled = true;
+      }
     }
   }
 
@@ -677,7 +684,8 @@
           x2 = rcx + d2x * cos + d2y * sin;
           y2 = rcy - d2x * sin + d2y * cos;
         }
-      } else if (l.move && vertShift !== 0) {
+      }
+      if (!l.moveRadial && l.move && vertShift !== 0) {
         y1 += vertShift;
         y2 += vertShift;
       }
@@ -749,7 +757,8 @@
           dx = x3 - rcx; dy = y3 - rcy;
           x3 = rcx + dx * cos + dy * sin; y3 = rcy - dx * sin + dy * cos;
         }
-      } else if (q.move && vertShift !== 0) {
+      }
+      if (!q.moveRadial && q.move && vertShift !== 0) {
         y0 += vertShift; y1 += vertShift; y2 += vertShift; y3 += vertShift;
       }
 
@@ -858,8 +867,11 @@
     quadsRef: null,
     lineCount: -1,
     quadCount: -1,
+    circlesLen: -1,
+    textsLen: -1,
     milScale: 0,
     dropCanvas: NaN,
+    applyCorrGun: true,
     cellSize: 0.025,
     invCell: 40,
     shapeGrid: new Map(),
@@ -877,6 +889,7 @@
 
   function ensureSpatialIndex(milScale, dropCanvas) {
     ensureGeomCache(milScale, dropCanvas);
+    const applyCorrGun = state.doc?.header?.applyCorrectionToGun !== false;
     if (
       !spatialIndexDirty &&
       spatialIndex.docRef === state.doc &&
@@ -884,8 +897,11 @@
       spatialIndex.quadsRef === state.doc.quads &&
       spatialIndex.lineCount === geomCache.lineCount &&
       spatialIndex.quadCount === geomCache.quadCount &&
+      spatialIndex.circlesLen === geomCache.circlesLen &&
+      spatialIndex.textsLen === geomCache.textsLen &&
       spatialIndex.milScale === milScale &&
-      spatialIndex.dropCanvas === dropCanvas
+      spatialIndex.dropCanvas === dropCanvas &&
+      spatialIndex.applyCorrGun === applyCorrGun
     ) {
       return;
     }
@@ -1019,9 +1035,12 @@
     spatialIndex.quadsRef = state.doc.quads;
     spatialIndex.lineCount = geomCache.lineCount;
     spatialIndex.quadCount = geomCache.quadCount;
+    spatialIndex.circlesLen = geomCache.circlesLen;
+    spatialIndex.textsLen = geomCache.textsLen;
     spatialIndex.vertCount = vc;
     spatialIndex.milScale = milScale;
     spatialIndex.dropCanvas = dropCanvas;
+    spatialIndex.applyCorrGun = applyCorrGun;
     spatialIndexDirty = false;
   }
 
@@ -1327,11 +1346,12 @@
         textPos: [...(h.textPos || [0.015, 0])],
         matchExpClass: { ...(h.matchExpClass || { exp_tank: true, exp_heavy_tank: true, exp_tank_destroyer: true, exp_SPAA: true }) }
       },
-      modifiedHeaderKeys: new Set(doc.modifiedHeaderKeys || [])
+      modifiedHeaderKeys: new Set(doc.modifiedHeaderKeys || []),
+      hasSynthesizedStatic: !!doc.hasSynthesizedStatic
     };
   }
 
-  function pushHistory() {
+  function pushHistory(opts = null) {
     const d = state.doc;
     const total = d.lines.length + d.quads.length + d.circles.length + d.texts.length;
     const maxHist = total > 15000 ? 15 : (total > 5000 ? 25 : MAX_HISTORY);
@@ -1345,6 +1365,14 @@
       state.historyIndex--;
     }
     state.historyIndex = state.history.length - 1;
+    if (!(opts && opts.keepGlobalOpt) && state.optimizerBaseline) {
+      state.optimizerBaseline = null;
+      if ($('btnUndoOptimize')) $('btnUndoOptimize').disabled = true;
+    }
+    if (!(opts && opts.keepSelOpt) && state.selOptimizerBaseline) {
+      state.selOptimizerBaseline = null;
+      if ($('btnUndoSelOptimize')) $('btnUndoSelOptimize').disabled = true;
+    }
     updateUndoRedoUI();
     updateStatsUI();
   }
@@ -1374,6 +1402,11 @@
     state.doc.hudWidgets = cloned.hudWidgets;
     state.doc.header = cloned.header;
     state.doc.modifiedHeaderKeys = cloned.modifiedHeaderKeys;
+    state.doc.hasSynthesizedStatic = !!cloned.hasSynthesizedStatic;
+    state.optimizerBaseline = null;
+    state.selOptimizerBaseline = null;
+    if ($('btnUndoOptimize')) $('btnUndoOptimize').disabled = true;
+    if ($('btnUndoSelOptimize')) $('btnUndoSelOptimize').disabled = true;
     if (state.selection.size > 0) {
       const validIds = new Set();
       const d = state.doc;
@@ -1849,6 +1882,12 @@
     const merged = new Uint8Array(triIds.length);
     const outQuads = [];
 
+    const pushNormalizedQuad = (p0, p1, p2, p3) => {
+      const a2 = (p0.x * p1.y - p1.x * p0.y) + (p1.x * p2.y - p2.x * p1.y) + (p2.x * p3.y - p3.x * p2.y) + (p3.x * p0.y - p0.x * p3.y);
+      if (a2 < 0) outQuads.push([p0, p3, p2, p1]);
+      else outQuads.push([p0, p1, p2, p3]);
+    };
+
     for (const pair of edgeToTris.values()) {
       if (pair.length !== 2) continue;
       const e1 = pair[0], e2 = pair[1];
@@ -1856,11 +1895,11 @@
       if (e1.opp === e2.opp) continue;
       // Order around shared diagonal (e1.u, e1.v): [e1.u, e2.opp, e1.v, e1.opp] or [e1.u, e1.opp, e1.v, e2.opp]
       if (isConvexQuadIds(e1.u, e2.opp, e1.v, e1.opp)) {
-        outQuads.push([verts[e1.u], verts[e2.opp], verts[e1.v], verts[e1.opp]]);
+        pushNormalizedQuad(verts[e1.u], verts[e2.opp], verts[e1.v], verts[e1.opp]);
         merged[e1.ti] = 1;
         merged[e2.ti] = 1;
       } else if (isConvexQuadIds(e1.u, e1.opp, e1.v, e2.opp)) {
-        outQuads.push([verts[e1.u], verts[e1.opp], verts[e1.v], verts[e2.opp]]);
+        pushNormalizedQuad(verts[e1.u], verts[e1.opp], verts[e1.v], verts[e2.opp]);
         merged[e1.ti] = 1;
         merged[e2.ti] = 1;
       }
@@ -1869,7 +1908,10 @@
     for (let ti = 0; ti < triIds.length; ti++) {
       if (!merged[ti]) {
         const t = triIds[ti];
-        outQuads.push([verts[t[0]], verts[t[1]], verts[t[2]], verts[t[2]]]);
+        const a = verts[t[0]], b = verts[t[1]], c = verts[t[2]];
+        const cr = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if (cr < 0) outQuads.push([a, c, b, b]);
+        else outQuads.push([a, b, c, c]);
       }
     }
     return outQuads;
@@ -2116,7 +2158,8 @@
   }
 
   /**
-   * Build clean miter-joined quads (with automatic beveling at acute bends and optional variable half-widths).
+   * Build clean CW-wound convex miter-joined quads (with automatic beveling at acute bends,
+   * short-segment inner miter clamping, and optional variable half-widths).
    */
   function buildMiterRibbonQuads(worldPts, halfWidths, options = {}) {
     if (!worldPts || worldPts.length < 2) return [];
@@ -2145,7 +2188,8 @@
       const b = pts[(i + 1) % n];
       const dx = b.x - a.x, dy = b.y - a.y;
       const len = Math.hypot(dx, dy) || 1;
-      segNorms.push({ nx: -dy / len, ny: dx / len, dx: dx / len, dy: dy / len });
+      // Left normal in Y-down screen coordinates so (outL -> inL -> inR -> outR) winds clockwise
+      segNorms.push({ nx: dy / len, ny: -dx / len, dx: dx / len, dy: dy / len, len });
     }
 
     const endCaps = [];
@@ -2171,46 +2215,78 @@
         const R1 = { x: pts[i].x - n1.nx * hw, y: pts[i].y - n1.ny * hw };
         const L2 = { x: pts[i].x + n2.nx * hw, y: pts[i].y + n2.ny * hw };
         const R2 = { x: pts[i].x - n2.nx * hw, y: pts[i].y - n2.ny * hw };
-        endCaps.push({ inL: L1, inR: R1, outL: L2, outR: R2, bevel: { tl: L1, tr: L2, br: R2, bl: R1 } });
+        endCaps.push({ inL: L1, inR: R1, outL: L2, outR: R2, bevel: null });
         continue;
       }
 
       const bnx = bx / bl, bny = by / bl;
       const dot = bnx * n1.nx + bny * n1.ny;
       const miterRatio = 1 / Math.max(0.08, dot);
+      const miterProj = dot > 1e-6 ? hw * Math.sqrt(Math.max(0, miterRatio * miterRatio - 1)) : Infinity;
+      const maxInnerOffset = 0.45 * Math.min(n1.len, n2.len);
 
-      if (miterRatio <= miterLimit) {
+      if (miterRatio <= miterLimit && miterProj <= maxInnerOffset) {
         const m = hw * miterRatio;
         const L = { x: pts[i].x + bnx * m, y: pts[i].y + bny * m };
         const R = { x: pts[i].x - bnx * m, y: pts[i].y - bny * m };
         endCaps.push({ inL: L, inR: R, outL: L, outR: R, bevel: null });
       } else {
-        // Bevel outer corner and clamp inner miter to prevent spikes
+        // Bevel outer corner and clamp inner miter to prevent spikes and short-segment foldover
         const crossTurn = n1.dx * n2.dy - n1.dy * n2.dx;
-        const clampM = hw * Math.min(1.35, 1 / Math.max(0.45, dot));
+        const sinHalf = Math.sqrt(Math.max(0, 1 - dot * dot));
+        const safeMByLen = sinHalf > 1e-4 ? (maxInnerOffset * Math.max(0.08, dot)) / sinHalf : hw * 1.35;
+        const clampM = Math.min(hw * Math.min(1.35, 1 / Math.max(0.45, dot)), Math.max(hw * 0.2, safeMByLen));
         if (crossTurn >= 0) {
-          // Turning left -> Right side is outer, Left side is inner
-          const inL = { x: pts[i].x + bnx * clampM, y: pts[i].y + bny * clampM };
-          const r1 = { x: pts[i].x - n1.nx * hw, y: pts[i].y - n1.ny * hw };
-          const r2 = { x: pts[i].x - n2.nx * hw, y: pts[i].y - n2.ny * hw };
-          endCaps.push({ inL, inR: r1, outL: inL, outR: r2, bevel: { tl: r1, tr: r2, br: inL, bl: inL } });
-        } else {
-          // Turning right -> Left side is outer, Right side is inner
+          // Turning right in Y-down -> Left side (+n) is outer, Right side (-n) is inner
           const inR = { x: pts[i].x - bnx * clampM, y: pts[i].y - bny * clampM };
           const l1 = { x: pts[i].x + n1.nx * hw, y: pts[i].y + n1.ny * hw };
           const l2 = { x: pts[i].x + n2.nx * hw, y: pts[i].y + n2.ny * hw };
           endCaps.push({ inL: l1, inR, outL: l2, outR: inR, bevel: { tl: l1, tr: l2, br: inR, bl: inR } });
+        } else {
+          // Turning left in Y-down -> Right side (-n) is outer, Left side (+n) is inner
+          const inL = { x: pts[i].x + bnx * clampM, y: pts[i].y + bny * clampM };
+          const r1 = { x: pts[i].x - n1.nx * hw, y: pts[i].y - n1.ny * hw };
+          const r2 = { x: pts[i].x - n2.nx * hw, y: pts[i].y - n2.ny * hw };
+          endCaps.push({ inL, inR: r1, outL: inL, outR: r2, bevel: { tl: r2, tr: r1, br: inL, bl: inL } });
         }
       }
     }
 
+    const isStrictCwConvex = (q) => {
+      const ps = [q.tl, q.tr, q.br, q.bl];
+      for (let k = 0; k < 4; k++) {
+        const prev = ps[(k + 3) % 4];
+        const cur = ps[k];
+        const next = ps[(k + 1) % 4];
+        const cr = (cur.x - prev.x) * (next.y - cur.y) - (cur.y - prev.y) * (next.x - cur.x);
+        if (cr <= 1e-11) return false;
+      }
+      return true;
+    };
+
     const quads = [];
     for (let i = 0; i < segCount; i++) {
+      const nextIdx = (i + 1) % n;
       const a = endCaps[i];
-      const b = endCaps[(i + 1) % n];
-      quads.push({ tl: a.outL, tr: b.inL, br: b.inR, bl: a.outR });
+      const b = endCaps[nextIdx];
+      const segQuad = { tl: a.outL, tr: b.inL, br: b.inR, bl: a.outR };
+      if (isStrictCwConvex(segQuad)) {
+        quads.push(segQuad);
+      } else {
+        const sn = segNorms[i];
+        const hwA = getHw(i);
+        const hwB = getHw(nextIdx);
+        const fb = BlkParser.sanitizeQuadVertices(
+          { x: pts[i].x + sn.nx * hwA, y: pts[i].y + sn.ny * hwA },
+          { x: pts[nextIdx].x + sn.nx * hwB, y: pts[nextIdx].y + sn.ny * hwB },
+          { x: pts[nextIdx].x - sn.nx * hwB, y: pts[nextIdx].y - sn.ny * hwB },
+          { x: pts[i].x - sn.nx * hwA, y: pts[i].y - sn.ny * hwA }
+        );
+        for (const sq of fb) quads.push(sq);
+      }
       if (b.bevel && (closed || i + 1 < n - 1)) {
-        quads.push(b.bevel);
+        const bev = BlkParser.sanitizeQuadVertices(b.bevel.tl, b.bevel.tr, b.bevel.br, b.bevel.bl);
+        for (const sq of bev) quads.push(sq);
       }
     }
     return quads;
@@ -2347,15 +2423,18 @@
     const th = state.options.defaultThousandth;
     const mv = state.options.defaultMoveRadial ? false : state.options.defaultMove;
     for (const { sx, sy } of getMirrorTransforms()) {
-      const cx = (tl.x + tr.x + br.x + bl.x) * 0.25 * sx;
-      const cy = (tl.y + tr.y + br.y + bl.y) * 0.25 * sy;
+      const flip = sx * sy < 0;
+      const qTr = flip ? bl : tr;
+      const qBl = flip ? tr : bl;
+      const cx = (tl.x + qTr.x + br.x + qBl.x) * 0.25 * sx;
+      const cy = (tl.y + qTr.y + br.y + qBl.y) * 0.25 * sy;
       state.doc.quads.push({
         id: BlkParser.nextId('quad'),
         layer,
         tl: { x: fromCanvasUnit(tl.x * sx, th), y: fromCanvasUnit(tl.y * sy, th) },
-        tr: { x: fromCanvasUnit(tr.x * sx, th), y: fromCanvasUnit(tr.y * sy, th) },
+        tr: { x: fromCanvasUnit(qTr.x * sx, th), y: fromCanvasUnit(qTr.y * sy, th) },
         br: { x: fromCanvasUnit(br.x * sx, th), y: fromCanvasUnit(br.y * sy, th) },
-        bl: { x: fromCanvasUnit(bl.x * sx, th), y: fromCanvasUnit(bl.y * sy, th) },
+        bl: { x: fromCanvasUnit(qBl.x * sx, th), y: fromCanvasUnit(qBl.y * sy, th) },
         move: mv,
         thousandth: th,
         ...makeDefaultRadialFields(cx, cy)
@@ -2410,11 +2489,13 @@
   function addPolygonSymmetric(pts, layer = 'draw') {
     if (pts.length < 3) return;
     if (pts.length === 3) {
-      addQuadSymmetric(pts[0], pts[1], pts[2], pts[2], layer);
+      const safe = BlkParser.sanitizeQuadVertices(pts[0], pts[1], pts[2], pts[2]);
+      for (const q of safe) addQuadSymmetric(q.tl, q.tr, q.br, q.bl, layer);
       return;
     }
     if (pts.length === 4) {
-      addQuadSymmetric(pts[0], pts[1], pts[2], pts[3], layer);
+      const safe = BlkParser.sanitizeQuadVertices(pts[0], pts[1], pts[2], pts[3]);
+      for (const q of safe) addQuadSymmetric(q.tl, q.tr, q.br, q.bl, layer);
       return;
     }
     const quads = triangulatePolygonToQuads(pts);
@@ -2432,18 +2513,21 @@
     const mv = state.options.defaultMoveRadial ? false : state.options.defaultMove;
 
     if (mode === 'nativeCircle') {
+      const isFull = Math.abs((aEnd - aStart) % 360) < 0.01 && Math.abs(aEnd - aStart) >= 359.9;
       for (const { sx, sy } of getMirrorTransforms()) {
         let sAng = aStart;
         let eAng = aEnd;
-        if (sx < 0) {
-          const ns = 180 - eAng;
-          const ne = 180 - sAng;
-          sAng = ns; eAng = ne;
-        }
-        if (sy < 0) {
-          const ns = -eAng;
-          const ne = -sAng;
-          sAng = ns; eAng = ne;
+        if (!isFull) {
+          if (sx < 0) {
+            const ns = -eAng;
+            const ne = -sAng;
+            sAng = ns; eAng = ne;
+          }
+          if (sy < 0) {
+            const ns = 180 - eAng;
+            const ne = 180 - sAng;
+            sAng = ns; eAng = ne;
+          }
         }
         state.doc.circles.push({
           id: BlkParser.nextId('circle'),
@@ -2474,7 +2558,8 @@
         const t2 = rStart + (span * (i + 1)) / steps;
         const p1 = { x: cx + Math.cos(t1) * radius, y: cy + Math.sin(t1) * radius };
         const p2 = { x: cx + Math.cos(t2) * radius, y: cy + Math.sin(t2) * radius };
-        addQuadSymmetric(center, p1, p2, p2, 'draw');
+        if (span < 0) addQuadSymmetric(center, p2, p1, p1, 'draw');
+        else addQuadSymmetric(center, p1, p2, p2, 'draw');
       }
     } else {
       for (let i = 0; i < steps; i++) {
@@ -2777,7 +2862,7 @@
   }
 
   function getHandleAtScreenPos(sx, sy) {
-    if (state.selection.size === 0) return null;
+    if (state.selection.size === 0 || !hasUnlockedSelection()) return null;
 
     const selected = getCachedSelectedEntries();
     if (selected.length === 1) {
@@ -2903,10 +2988,39 @@
           const p = xf(item[k].x, item[k].y, th, item);
           item[k].x = p.x; item[k].y = p.y;
         }
+        if (sx * sy < 0) {
+          const tmp = item.tr;
+          item.tr = item.bl;
+          item.bl = tmp;
+        }
       } else if (kind === 'circle') {
         const p = xf(item.x, item.y, th, item);
         item.x = p.x; item.y = p.y;
         item.diameter *= (Math.abs(sx) + Math.abs(sy)) / 2;
+        const s0 = Number.isFinite(item.startAngle) ? item.startAngle : 0;
+        const e0 = Number.isFinite(item.endAngle) ? item.endAngle : 360;
+        const isFull = Math.abs((e0 - s0) % 360) < 0.01 && Math.abs(e0 - s0) >= 359.9;
+        if (!isFull) {
+          let ns = s0;
+          let ne = e0;
+          if (sx < 0) {
+            const tmpS = -ne;
+            ne = -ns;
+            ns = tmpS;
+          }
+          if (sy < 0) {
+            const tmpS = 180 - ne;
+            ne = 180 - ns;
+            ns = tmpS;
+          }
+          if (Math.abs(angleRad) > 1e-9) {
+            const deg = (angleRad * 180) / Math.PI;
+            ns += deg;
+            ne += deg;
+          }
+          item.startAngle = ns;
+          item.endAngle = ne;
+        }
       } else if (kind === 'text') {
         const p = xf(item.x, item.y, th, item);
         item.x = p.x; item.y = p.y;
@@ -3074,15 +3188,15 @@
     if (targetLines.length < 2) return targetLines.map((l) => ({ ...l }));
     const { rdpTol, weldTol, minSegLen } = detailPctToTolerances(detailPct, allowWeld);
 
-    // Group lines by layer|move|thousandth (keep moveRadial/radialAngle lines separate so radial vectors never corrupt!)
+    // Group lines by layer|move|thousandth|highlight (keep moveRadial/radialAngle/center lines separate)
     const groups = new Map();
     const passthroughRadial = [];
     for (const l of targetLines) {
-      if (l.moveRadial || (Number.isFinite(l.radialAngle) && Math.abs(l.radialAngle) > 1e-6)) {
+      if (l.moveRadial || l.center || l.centerPos || (Number.isFinite(l.radialAngle) && Math.abs(l.radialAngle) > 1e-6)) {
         passthroughRadial.push(cloneItemArrayProps(l));
         continue;
       }
-      const key = `${l.layer}|${l.move ? 1 : 0}|${l.thousandth ? 1 : 0}`;
+      const key = `${l.layer}|${l.move ? 1 : 0}|${l.thousandth ? 1 : 0}|${l.highlight ? 1 : 0}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(l);
     }
@@ -3230,7 +3344,8 @@
             x2: simp[k + 1].x,
             y2: simp[k + 1].y,
             move: list[0].move,
-            thousandth: list[0].thousandth
+            thousandth: list[0].thousandth,
+            ...(list[0].highlight ? { highlight: true } : {})
           });
         }
       }
@@ -3242,9 +3357,35 @@
    * Optimize Quads by pruning micro-degenerate quads and merging adjacent collinear quad strips.
    */
   function optimizeQuadsCollection(targetQuads, detailPct = 75) {
-    if (targetQuads.length < 2) return targetQuads.map((q) => ({ ...q, tl: { ...q.tl }, tr: { ...q.tr }, br: { ...q.br }, bl: { ...q.bl } }));
+    if (targetQuads.length < 2) {
+      return targetQuads.map((q) => {
+        const cloned = cloneItemArrayProps(q);
+        cloned.tl = { ...q.tl };
+        cloned.tr = { ...q.tr };
+        cloned.br = { ...q.br };
+        cloned.bl = { ...q.bl };
+        return cloned;
+      });
+    }
     const { rdpTol, minSegLen } = detailPctToTolerances(detailPct, true);
     const minArea = Math.pow(minSegLen * 0.35, 2);
+
+    const hasSpecialQuadMotion = (q) => !!(
+      q.moveRadial ||
+      q.center ||
+      q.centerPos ||
+      (Number.isFinite(q.radialAngle) && Math.abs(q.radialAngle) > 1e-6)
+    );
+    const isConvexCwMerged = (tl, tr, br, bl) => {
+      const ps = [tl, tr, br, bl];
+      for (let k = 0; k < 4; k++) {
+        const prev = ps[(k + 3) % 4];
+        const cur = ps[k];
+        const next = ps[(k + 1) % 4];
+        if ((cur.x - prev.x) * (next.y - cur.y) - (cur.y - prev.y) * (next.x - cur.x) <= 1e-11) return false;
+      }
+      return true;
+    };
 
     const out = [];
     for (let i = 0; i < targetQuads.length; i++) {
@@ -3260,16 +3401,23 @@
       const perim = Math.hypot(x1 - x0, y1 - y0) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(x3 - x2, y3 - y2) + Math.hypot(x0 - x3, y0 - y3);
       if (area < minArea * 0.25 && perim < minSegLen * 1.2) continue;
 
-      // Try merging with previous quad if they share an edge and are collinear
+      // Try merging with previous quad if they share an edge, are collinear, and produce a convex CW quad
       if (out.length > 0) {
         const prev = out[out.length - 1];
-        if (prev.layer === q.layer && prev.move === q.move && prev.thousandth === q.thousandth) {
+        if (
+          !hasSpecialQuadMotion(prev) &&
+          !hasSpecialQuadMotion(q) &&
+          prev.layer === q.layer &&
+          !!prev.move === !!q.move &&
+          !!prev.thousandth === !!q.thousandth &&
+          !!prev.highlight === !!q.highlight
+        ) {
           const joinTol = (rdpTol * 0.7) / scale;
           if (Math.hypot(prev.tr.x - q.tl.x, prev.tr.y - q.tl.y) <= joinTol &&
               Math.hypot(prev.br.x - q.bl.x, prev.br.y - q.bl.y) <= joinTol) {
             const topDist = distToSegment(prev.tr.x, prev.tr.y, prev.tl.x, prev.tl.y, q.tr.x, q.tr.y);
             const botDist = distToSegment(prev.br.x, prev.br.y, prev.bl.x, prev.bl.y, q.br.x, q.br.y);
-            if (topDist <= (rdpTol / scale) && botDist <= (rdpTol / scale)) {
+            if (topDist <= (rdpTol / scale) && botDist <= (rdpTol / scale) && isConvexCwMerged(prev.tl, q.tr, q.br, prev.bl)) {
               prev.tr = { ...q.tr };
               prev.br = { ...q.br };
               continue;
@@ -3278,14 +3426,13 @@
         }
       }
 
-      out.push({
-        ...q,
-        id: BlkParser.nextId('quad'),
-        tl: { ...q.tl },
-        tr: { ...q.tr },
-        br: { ...q.br },
-        bl: { ...q.bl }
-      });
+      const cloned = cloneItemArrayProps(q);
+      cloned.id = BlkParser.nextId('quad');
+      cloned.tl = { ...q.tl };
+      cloned.tr = { ...q.tr };
+      cloned.br = { ...q.br };
+      cloned.bl = { ...q.bl };
+      out.push(cloned);
     }
     return out;
   }
@@ -3336,7 +3483,11 @@
   function extractConnectedLineChains(linesList) {
     const groups = new Map();
     for (const l of linesList) {
-      const gKey = `${l.layer}|${l.move ? 1 : 0}|${l.moveRadial ? 1 : 0}|${l.thousandth ? 1 : 0}`;
+      const rc = Array.isArray(l.radialCenter) ? l.radialCenter.join(',') : '';
+      const cp = Array.isArray(l.centerPos) ? l.centerPos.join(',') : '';
+      const ra = Number.isFinite(l.radialAngle) ? l.radialAngle : '';
+      const rs = Number.isFinite(l.radialMoveSpeed) ? l.radialMoveSpeed : '';
+      const gKey = `${l.layer}|${l.move ? 1 : 0}|${l.moveRadial ? 1 : 0}|${l.thousandth ? 1 : 0}|${l.highlight ? 1 : 0}|${ra}|${rc}|${rs}|${l.center ? 1 : 0}|${cp}`;
       if (!groups.has(gKey)) groups.set(gKey, []);
       groups.get(gKey).push(l);
     }
@@ -3462,11 +3613,11 @@
 
     for (const q of selQuads) {
       const corners = [q.tl, q.tr, q.br, q.bl];
-      const baseProps = cloneItemArrayProps(q);
-      delete baseProps.tl; delete baseProps.tr; delete baseProps.br; delete baseProps.bl;
       for (let i = 0; i < 4; i++) {
         const a = corners[i], b = corners[(i + 1) % 4];
         if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) continue;
+        const baseProps = cloneItemArrayProps(q);
+        delete baseProps.tl; delete baseProps.tr; delete baseProps.br; delete baseProps.bl;
         const ln = {
           ...baseProps,
           id: BlkParser.nextId('line'),
@@ -4226,7 +4377,7 @@
     const vDraw = isLayerVisible('draw') ? 1 : 0;
     const lBase = isLayerLocked('base') ? 1 : 0;
     const lDraw = isLayerLocked('draw') ? 1 : 0;
-    return `${state.options.theme}|${state.options.colorLayers ? 1 : 0}|${isMotionColorActive() ? 1 : 0}|${vBase}${vDraw}${lBase}${lDraw}|${theme.reticle}|${theme.glow || ''}`;
+    return `${state.previewMode}|${state.options.colorLayers ? 1 : 0}|${isMotionColorActive() ? 1 : 0}|${vBase}${vDraw}${lBase}${lDraw}|${theme.reticle}|${theme.glow || ''}`;
   }
 
   function isActiveShapeTransformDrag() {
@@ -4929,7 +5080,7 @@
       !vc.dirty &&
       vc.dpr === dpr &&
       vc.excludeSelection === excludeSelection &&
-      (!excludeSelection || vc.selectionSetVersion === selectionSetVersion) &&
+      vc.selectionSetVersion === selectionSetVersion &&
       vc.themeKey === themeKey &&
       vc.milScale === milScale &&
       vc.dropCanvas === dropCanvas &&
@@ -5040,7 +5191,7 @@
     vc.worldMaxY = vcWorldMaxY;
     vc.docFullyCached = docBoundsFit && !traceSig;
     vc.excludeSelection = excludeSelection;
-    vc.selectionSetVersion = excludeSelection ? selectionSetVersion : -1;
+    vc.selectionSetVersion = selectionSetVersion;
     vc.fastQuality = fastMode;
     vc.themeKey = themeKey;
     vc.milScale = milScale;
@@ -5078,6 +5229,7 @@
     const halfCW = canvasW * 0.5;
     const halfCH = canvasH * 0.5;
     const baseLineWidth = getEffectiveLineWidth(state.doc.header);
+    const effFontMult = getEffectiveFontMult(state.doc.header);
     const cullMargin = Math.max(0.02, (baseLineWidth + 6) / camS);
     const viewMinX = state.cam.x - halfCW / camS - cullMargin;
     const viewMaxX = state.cam.x + halfCW / camS + cullMargin;
@@ -5092,6 +5244,8 @@
       ad.themeKey === themeKey &&
       ad.milScale === milScale &&
       ad.dropCanvas === dropCanvas &&
+      ad.lineWidthPx === baseLineWidth &&
+      ad.fontMult === effFontMult &&
       ad.selectionSetVersion === selectionSetVersion &&
       (fastMode || !ad.fastQuality);
 
@@ -5222,6 +5376,8 @@
     ad.themeKey = themeKey;
     ad.milScale = milScale;
     ad.dropCanvas = dropCanvas;
+    ad.lineWidthPx = baseLineWidth;
+    ad.fontMult = effFontMult;
     if (debugPerf.enabled) {
       debugPerf.selBakes++;
       debugPerf.lastSelBakeMs = performance.now() - perfT0;
@@ -5589,9 +5745,9 @@
     return Math.max(0.1, header?.fontSizeMult || 1);
   }
 
-  function drawSingleBallisticScale(cfg, theme, activeMilScale, previewGunDropMrad, isMainScale = false, docHeader = state.doc.header) {
+  function drawSingleBallisticScale(cfg, theme, activeMilScale, previewGunDropMrad, isMainScale = false, docHeader = state.doc.header, explicitDistances = null) {
     const h = docHeader || state.doc.header;
-    const distances = cfg.distances || [];
+    const distances = Array.isArray(explicitDistances) ? explicitDistances : (cfg.distances || []);
     if (distances.length === 0) return;
 
     const speed = cfg.speed || state.rangePreview.speed || 935;
@@ -5727,7 +5883,7 @@
     const previewGunDropMrad = getPreviewDropMrad();
 
     if (state.doc.distances && state.doc.distances.length > 0 && (h.radial || state.options.showTicks)) {
-      drawSingleBallisticScale(h, theme, activeMilScale, previewGunDropMrad, true);
+      drawSingleBallisticScale(h, theme, activeMilScale, previewGunDropMrad, true, h, state.doc.distances);
     }
 
     if (state.doc.ballistics && state.doc.ballistics.length > 0) {
@@ -5963,7 +6119,7 @@
       }
 
       if (bDoc.distances && bDoc.distances.length > 0 && (bh.radial || state.options.showTicks)) {
-        drawSingleBallisticScale(bh, theme, bMilScale, dropMrad, true, bh);
+        drawSingleBallisticScale(bh, theme, bMilScale, dropMrad, true, bh, bDoc.distances);
       }
       if (bDoc.ballistics && bDoc.ballistics.length > 0) {
         for (const b of bDoc.ballistics) {
@@ -9334,6 +9490,7 @@
         state.doc.lines = state.doc.lines.filter((l) => !state.lastTraceIds.has(l.id));
         state.doc.quads = state.doc.quads.filter((q) => !state.lastTraceIds.has(q.id));
         state.doc.texts = state.doc.texts.filter((t) => !state.lastTraceIds.has(t.id));
+        for (const id of state.lastTraceIds) state.selection.delete(id);
         state.lastTraceIds.clear();
       }
 
@@ -9382,6 +9539,7 @@
       $('btnUndoTrace').disabled = false;
       $('chkTraceLivePreview').checked = false;
       pushHistory();
+      updateSelectionUI();
       requestRender();
       showToast(`Auto-drew ${res.lines.length} lines${res.quads.length ? ` & ${res.quads.length} quads` : ''} into ${targetLayer === 'base' ? 'Base' : 'Drawn'} layer`);
     } finally {
@@ -9875,9 +10033,19 @@
           const strokeVal = (strokeAttr || cs.stroke || '').trim().toLowerCase();
           const fillOp = parseFloat(el.getAttribute('fill-opacity') ?? cs.fillOpacity ?? '1');
           const strokeOp = parseFloat(el.getAttribute('stroke-opacity') ?? cs.strokeOpacity ?? '1');
+          const strokeW = parseFloat(el.getAttribute('stroke-width') ?? cs.strokeWidth ?? '1');
 
-          const hasFill = fillVal !== 'none' && fillVal !== 'transparent' && fillOp > 0.02;
-          const hasStroke = strokeVal !== '' && strokeVal !== 'none' && strokeVal !== 'transparent' && strokeOp > 0.02;
+          const isCssPaintVisible = (val) => {
+            if (!val || val === 'none' || val === 'transparent') return false;
+            const am = val.match(/(?:rgba|hsla)\([^)]*[,/]\s*([0-9.]+)\s*\)/);
+            if (am && parseFloat(am[1]) <= 0.02) return false;
+            return true;
+          };
+
+          const tag = el.tagName.toLowerCase();
+          const canBeFilled = tag !== 'line' && tag !== 'polyline';
+          const hasFill = canBeFilled && isCssPaintVisible(fillVal) && fillOp > 0.02;
+          const hasStroke = isCssPaintVisible(strokeVal) && strokeOp > 0.02 && (!Number.isFinite(strokeW) || strokeW > 0);
           if (!hasFill && !hasStroke) continue;
           const nearWhiteUnstroked = hasFill && !hasStroke && isNearWhiteFill(fillVal) && !$('chkTraceInvert')?.checked;
 
@@ -9894,7 +10062,7 @@
             if (nearWhiteUnstroked && isClosed && Math.abs(polySignedArea(simp)) >= fullCanvasArea * 0.75) {
               return;
             }
-            if (hasFill && !hasStroke && isClosed && simp.length >= 3 && solidStyle === 'fill' && !nearWhiteUnstroked) {
+            if (canBeFilled && hasFill && !hasStroke && isClosed && simp.length >= 3 && solidStyle === 'fill' && !nearWhiteUnstroked) {
               if (loopEnclosesAnyText(simp)) {
                 openPolylines.push({ pts: simp, closed: true });
               } else {
@@ -9918,7 +10086,7 @@
             const flushSegment = (closedHint) => {
               if (curSvgPts.length < 2) { curSvgPts = []; return; }
               const worldPts = curSvgPts.map((tp) => svgPtToWorld(tp.x, tp.y));
-              const isClosed = closedHint || Math.hypot(worldPts[0].x - worldPts[worldPts.length - 1].x, worldPts[0].y - worldPts[worldPts.length - 1].y) < 1e-4;
+              const isClosed = closedHint || (canBeFilled && Math.hypot(worldPts[0].x - worldPts[worldPts.length - 1].x, worldPts[0].y - worldPts[worldPts.length - 1].y) < 1e-4);
               const { corners } = smoothPolylineTaubin(worldPts, 0, { closed: isClosed, cornerCos: 0.72 });
               const simp = piecewiseRdpSimplify(worldPts, corners, simpWorldEps, isClosed);
               classifyAndPushLoop(simp, isClosed, targetFillBucket || []);
@@ -9937,7 +10105,6 @@
             return true;
           };
 
-          const tag = el.tagName.toLowerCase();
           const shapeFillLoops = [];
           if (tag === 'path') {
             const dStr = (el.getAttribute('d') || '').trim();
@@ -11012,9 +11179,10 @@
 
     if (count === 1) {
       const { kind, item } = entries[0];
+      const locked = isLayerLocked(item.layer);
       const title = document.createElement('div');
       title.className = 'sub-title';
-      title.textContent = `Edit ${kind.charAt(0).toUpperCase() + kind.slice(1)} (${item.layer})`;
+      title.textContent = `Edit ${kind.charAt(0).toUpperCase() + kind.slice(1)} (${item.layer}${locked ? ' · Locked' : ''})`;
       editor.appendChild(title);
 
       const addNumRow = (label, val, step, onChange) => {
@@ -11026,7 +11194,9 @@
         inp.type = 'number';
         inp.step = String(step);
         inp.value = String(BlkParser.formatNum(val));
+        inp.disabled = locked;
         inp.addEventListener('change', () => {
+          if (isLayerLocked(item.layer)) return;
           const n = parseFloat(inp.value);
           if (Number.isFinite(n)) {
             onChange(n);
@@ -11064,7 +11234,9 @@
         const inp = document.createElement('input');
         inp.type = 'text';
         inp.value = item.text;
+        inp.disabled = locked;
         inp.addEventListener('change', () => {
+          if (isLayerLocked(item.layer)) return;
           item.text = inp.value;
           pushHistory();
           requestRender();
@@ -11504,8 +11676,14 @@
     $('numCircleSegs').addEventListener('change', (e) => {
       state.options.circleSegs = Math.max(6, Math.min(180, parseInt(e.target.value, 10) || 36));
     });
-    $('numArcStart').addEventListener('change', (e) => { state.options.arcStart = parseFloat(e.target.value) || 0; });
-    $('numArcEnd').addEventListener('change', (e) => { state.options.arcEnd = parseFloat(e.target.value) ?? 360; });
+    $('numArcStart').addEventListener('change', (e) => {
+      const v = parseFloat(e.target.value);
+      state.options.arcStart = Number.isFinite(v) ? v : 0;
+    });
+    $('numArcEnd').addEventListener('change', (e) => {
+      const v = parseFloat(e.target.value);
+      state.options.arcEnd = Number.isFinite(v) ? v : 360;
+    });
 
     $('selStampType').addEventListener('change', (e) => { state.options.stampType = e.target.value; });
     $('numStampPoints').addEventListener('change', (e) => {
@@ -11711,9 +11889,10 @@
         for (const { item } of getSelectedEntries()) {
           if (item.layer === 'base') state.selection.delete(item.id);
         }
-        updateSelectionUI();
-        requestRender();
       }
+      invalidateSelectionCache(true);
+      updateSelectionUI();
+      requestViewRender();
     });
     $('btnDrawVis').addEventListener('click', () => {
       state.layers.draw.visible = !state.layers.draw.visible;
@@ -11727,11 +11906,21 @@
       state.layers.draw.locked = !state.layers.draw.locked;
       $('btnDrawLock').classList.toggle('active', state.layers.draw.locked);
       $('btnDrawLock').setAttribute('aria-pressed', String(state.layers.draw.locked));
+      if (state.layers.draw.locked) {
+        for (const { item } of getSelectedEntries()) {
+          if (item.layer !== 'base') state.selection.delete(item.id);
+        }
+      }
       invalidateSelectionCache(true);
+      updateSelectionUI();
       requestViewRender();
     });
 
     $('btnBaseTransform').addEventListener('click', () => {
+      if (isLayerLocked('base')) {
+        showToast('Base Layer is locked', 'warn');
+        return;
+      }
       const dx = parseFloat($('numBaseShiftX').value) || 0;
       const dy = parseFloat($('numBaseShiftY').value) || 0;
       const sc = parseFloat($('numBaseScale').value) || 1;
@@ -11749,6 +11938,10 @@
     });
 
     const flipLayer = (layerName, axis) => {
+      if (isLayerLocked(layerName)) {
+        showToast(`${layerName === 'base' ? 'Base' : 'Drawn'} Layer is locked`, 'warn');
+        return;
+      }
       const entries = allShapes().filter(({ item }) => item.layer === layerName);
       const b = getEntriesBoundsCanvas(entries);
       if (!entries.length || !b) return;
@@ -11811,7 +12004,7 @@
 
       state.selection.clear();
       $('btnUndoOptimize').disabled = false;
-      if (commitHistory) pushHistory();
+      if (commitHistory) pushHistory({ keepGlobalOpt: true });
       else updateStatsUI();
       updateSelectionUI();
       requestRender();
@@ -11896,31 +12089,36 @@
     $('btnSelectConnected').addEventListener('click', selectConnectedChainFromSelection);
 
     const runSelectionOptimize = (commitHistory, showNotification) => {
-      if (!state.selOptimizerBaseline) {
-        const selLines = state.doc.lines.filter((l) => state.selection.has(l.id) && !isLayerLocked(l.layer));
-        if (selLines.length < 2) {
-          if (showNotification) showToast('Select at least 2 unlocked lines to simplify', 'warn');
-          return;
+      inSelOptimize = true;
+      try {
+        if (!state.selOptimizerBaseline) {
+          const selLines = state.doc.lines.filter((l) => state.selection.has(l.id) && !isLayerLocked(l.layer));
+          if (selLines.length < 2) {
+            if (showNotification) showToast('Select at least 2 unlocked lines to simplify', 'warn');
+            return;
+          }
+          const otherLines = state.doc.lines.filter((l) => !state.selection.has(l.id) || isLayerLocked(l.layer));
+          state.selOptimizerBaseline = {
+            selLines: selLines.map((l) => ({ ...l })),
+            otherLines: otherLines.map((l) => ({ ...l }))
+          };
         }
-        const otherLines = state.doc.lines.filter((l) => !state.selection.has(l.id) || isLayerLocked(l.layer));
-        state.selOptimizerBaseline = {
-          selLines: selLines.map((l) => ({ ...l })),
-          otherLines: otherLines.map((l) => ({ ...l }))
-        };
-      }
-      const detailPct = parseFloat($('rngSelOptDetail').value) || 75;
-      const baseSel = state.selOptimizerBaseline.selLines;
-      const other = state.selOptimizerBaseline.otherLines.map((l) => ({ ...l }));
-      const optimized = optimizeLinesCollection(baseSel, detailPct, true);
-      state.doc.lines = other.concat(optimized);
-      state.selection = new Set(optimized.map((l) => l.id));
-      $('btnUndoSelOptimize').disabled = false;
-      if (commitHistory) pushHistory();
-      else updateStatsUI();
-      updateSelectionUI();
-      requestRender();
-      if (showNotification) {
-        showToast(`Simplified selected lines (${detailPct}% detail): ${baseSel.length} → ${optimized.length}`);
+        const detailPct = parseFloat($('rngSelOptDetail').value) || 75;
+        const baseSel = state.selOptimizerBaseline.selLines;
+        const other = state.selOptimizerBaseline.otherLines.map((l) => ({ ...l }));
+        const optimized = optimizeLinesCollection(baseSel, detailPct, true);
+        state.doc.lines = other.concat(optimized);
+        state.selection = new Set(optimized.map((l) => l.id));
+        $('btnUndoSelOptimize').disabled = false;
+        if (commitHistory) pushHistory({ keepSelOpt: true });
+        else updateStatsUI();
+        updateSelectionUI();
+        requestRender();
+        if (showNotification) {
+          showToast(`Simplified selected lines (${detailPct}% detail): ${baseSel.length} → ${optimized.length}`);
+        }
+      } finally {
+        inSelOptimize = false;
       }
     };
 
@@ -11953,13 +12151,23 @@
     $('btnLinesToQuads').addEventListener('click', convertSelectedLinesToQuads);
     $('btnQuadsToLines').addEventListener('click', convertSelectedQuadsToLines);
 
+    const clearItemRadialProps = (item) => {
+      item.moveRadial = false;
+      delete item.radialMoveSpeed;
+      const hasAngle = Number.isFinite(item.radialAngle) && Math.abs(item.radialAngle) > 1e-6;
+      if (!hasAngle) {
+        delete item.radialAngle;
+        delete item.radialCenter;
+      }
+    };
+
     $('chkSelMove').addEventListener('change', (e) => {
       const checked = e.target.checked;
       let changed = false;
       for (const { item } of getSelectedEntries()) {
         if (isLayerLocked(item.layer)) continue;
         item.move = checked;
-        if (checked) item.moveRadial = false;
+        if (checked) clearItemRadialProps(item);
         changed = true;
       }
       if (!changed) {
@@ -11973,14 +12181,65 @@
       requestRender();
     });
     $('chkSelThousandth').addEventListener('change', (e) => {
-      for (const { item } of getSelectedEntries()) item.thousandth = e.target.checked;
+      const nextTh = e.target.checked;
+      const milScale = getActiveMilUnitScale();
+      const convVal = (v, oldTh) => fromCanvasUnit(toCanvasUnit(v, oldTh, milScale), nextTh, milScale);
+      let changed = false;
+      for (const { kind, item } of getSelectedEntries()) {
+        if (isLayerLocked(item.layer)) continue;
+        const oldTh = !!item.thousandth;
+        if (oldTh !== nextTh) {
+          if (kind === 'line') {
+            item.x1 = convVal(item.x1, oldTh);
+            item.y1 = convVal(item.y1, oldTh);
+            item.x2 = convVal(item.x2, oldTh);
+            item.y2 = convVal(item.y2, oldTh);
+          } else if (kind === 'quad') {
+            for (const k of ['tl', 'tr', 'br', 'bl']) {
+              item[k].x = convVal(item[k].x, oldTh);
+              item[k].y = convVal(item[k].y, oldTh);
+            }
+          } else if (kind === 'circle') {
+            item.x = convVal(item.x, oldTh);
+            item.y = convVal(item.y, oldTh);
+            item.diameter = convVal(item.diameter, oldTh);
+          } else if (kind === 'text') {
+            item.x = convVal(item.x, oldTh);
+            item.y = convVal(item.y, oldTh);
+          }
+          if (Array.isArray(item.radialCenter) && item.radialCenter.length >= 2) {
+            item.radialCenter = [convVal(item.radialCenter[0], oldTh), convVal(item.radialCenter[1], oldTh)];
+          }
+          if (Array.isArray(item.centerPos) && item.centerPos.length >= 2) {
+            item.centerPos = [convVal(item.centerPos[0], oldTh), convVal(item.centerPos[1], oldTh)];
+          }
+          item.thousandth = nextTh;
+          changed = true;
+        }
+      }
+      if (!changed) {
+        updateSelectionUI();
+        return;
+      }
       pushHistory();
+      updateSelectionUI();
       requestRender();
     });
     if ($('chkSelHighlight')) {
       $('chkSelHighlight').addEventListener('change', (e) => {
-        for (const { item } of getSelectedEntries()) item.highlight = e.target.checked;
+        const checked = e.target.checked;
+        let changed = false;
+        for (const { item } of getSelectedEntries()) {
+          if (isLayerLocked(item.layer)) continue;
+          item.highlight = checked;
+          changed = true;
+        }
+        if (!changed) {
+          updateSelectionUI();
+          return;
+        }
         pushHistory();
+        updateSelectionUI();
         requestRender();
       });
     }
@@ -12498,7 +12757,8 @@
 
   function bakeActiveRadialScaleToVectors() {
     const { cfg, isBullet } = getActiveRadialConfig();
-    if (!cfg.radial || !(cfg.distances || []).length) {
+    const distances = isBullet ? (cfg.distances || []) : (state.doc.distances || []);
+    if (!cfg.radial || distances.length === 0) {
       showToast('Enable Circular (radial:b) and generate distance marks first', 'warn');
       return;
     }
@@ -12524,7 +12784,7 @@
     const signSpeed = upward ? moveSpeedPerCanvas : -moveSpeedPerCanvas;
 
     let added = 0;
-    for (const d of cfg.distances) {
+    for (const d of distances) {
       const dropM = computeBallisticDropMrad(d.dist, speed, dragK);
       const theta = rr[1]
         ? (dropM * stretch) / Math.max(0.01, rr[0])
@@ -12653,6 +12913,7 @@
     state.rangePreview.maxDistance = maxD;
     state.rangePreview.distance = 0;
     state.rangePreview.playing = false;
+    state.rangePreview.shellKey = bullets.length > 0 ? 'doc_bullet:0' : 'auto';
 
     const autoOpt = $('selPreviewShell')?.querySelector('option[value="auto"]');
     if (autoOpt) autoOpt.textContent = `Auto (${Math.round(speed)} m/s)`;
@@ -12739,6 +13000,7 @@
     });
     $('selPreviewShell')?.addEventListener('change', (e) => {
       const val = e.target.value;
+      state.rangePreview.shellKey = val;
       const presets = {
         panther_apcbc: { speed: 935, dragK: 0.00011 },
         tiger_aphe: { speed: 773, dragK: 0.00011 },
@@ -12836,9 +13098,15 @@
 
     bindRadialCfg('chkRadialEnabled', (cfg, el) => {
       cfg.radial = el.checked;
-      if (el.checked && (!(cfg.distances) || cfg.distances.length === 0)) {
-        cfg.distances = generateDistanceEntries(100, 3000, 200, !!cfg.circleMode);
-        if (cfg === state.doc.header) state.doc.modifiedHeaderKeys.add('crosshair_distances');
+      const dists = cfg === state.doc.header ? state.doc.distances : cfg.distances;
+      if (el.checked && (!dists || dists.length === 0)) {
+        const gen = generateDistanceEntries(100, 3000, 200, !!cfg.circleMode);
+        if (cfg === state.doc.header) {
+          state.doc.distances = gen;
+          state.doc.modifiedHeaderKeys.add('crosshair_distances');
+        } else {
+          cfg.distances = gen;
+        }
       }
     }, 'radial');
     bindRadialCfg('chkRadialCircleMode', (cfg, el) => { cfg.circleMode = el.checked; }, 'circleMode');
@@ -12882,14 +13150,16 @@
       const step = parseFloat($('numRadialStep')?.value) || 100;
       const maxD = parseFloat($('numRadialMax')?.value) || 3000;
       const lblEvery = parseFloat($('numRadialLabelStep')?.value) || 200;
-      cfg.distances = generateDistanceEntries(step, maxD, lblEvery, !!cfg.circleMode);
+      const generated = generateDistanceEntries(step, maxD, lblEvery, !!cfg.circleMode);
+      if (isBullet) cfg.distances = generated;
+      else state.doc.distances = generated;
       cfg.radial = true;
       markRadialTargetModified(isBullet, 'radial');
       if (!isBullet) state.doc.modifiedHeaderKeys.add('crosshair_distances');
       pushHistory();
       syncRadialPanelUIFromDoc();
       requestRender();
-      showToast(`Generated ${cfg.distances.length - 1} circular distance marks (up to ${maxD}m)`);
+      showToast(`Generated ${generated.length - 1} circular distance marks (up to ${maxD}m)`);
     });
 
     $('btnAddRadialPointer')?.addEventListener('click', () => {
@@ -12918,17 +13188,29 @@
     $('btnBakeRadialShapes')?.addEventListener('click', bakeActiveRadialScaleToVectors);
 
     // Selection & CAD per-element moveRadial controls
+    const clearRadialStateOnItem = (item) => {
+      item.moveRadial = false;
+      delete item.radialMoveSpeed;
+      const hasAngle = Number.isFinite(item.radialAngle) && Math.abs(item.radialAngle) > 1e-6;
+      if (!hasAngle) {
+        delete item.radialAngle;
+        delete item.radialCenter;
+      }
+    };
+
     $('chkSelMoveRadial')?.addEventListener('change', (e) => {
       const checked = e.target.checked;
       let changed = false;
       for (const { item } of getSelectedEntries()) {
         if (isLayerLocked(item.layer)) continue;
-        item.moveRadial = checked;
         if (checked) {
+          item.moveRadial = true;
           item.move = false;
           if (!Array.isArray(item.radialCenter)) item.radialCenter = [0, 0];
           if (!Number.isFinite(item.radialAngle)) item.radialAngle = 0;
           if (!Number.isFinite(item.radialMoveSpeed)) item.radialMoveSpeed = 1;
+        } else {
+          clearRadialStateOnItem(item);
         }
         changed = true;
       }
@@ -12952,23 +13234,41 @@
       const spdStr = $('numSelRadSpeed')?.value.trim() ?? '';
       const isRad = !!$('chkSelMoveRadial')?.checked;
 
+      let appliedCount = 0;
       for (const { item } of entries) {
         if (isLayerLocked(item.layer)) continue;
         item.moveRadial = isRad;
-        if (isRad) item.move = false;
-        const curC = Array.isArray(item.radialCenter) ? item.radialCenter : [0, 0];
-        const nx = cxStr !== '' ? (parseFloat(cxStr) || 0) : curC[0];
-        const ny = cyStr !== '' ? (parseFloat(cyStr) || 0) : curC[1];
-        item.radialCenter = [nx, ny];
+        if (isRad) {
+          item.move = false;
+          if (spdStr !== '') item.radialMoveSpeed = parseFloat(spdStr) || 0;
+          else if (!Number.isFinite(item.radialMoveSpeed)) item.radialMoveSpeed = 1;
+        } else {
+          delete item.radialMoveSpeed;
+        }
         if (angStr !== '') item.radialAngle = parseFloat(angStr) || 0;
-        if (spdStr !== '') item.radialMoveSpeed = parseFloat(spdStr) || 0;
+        const hasAngle = Number.isFinite(item.radialAngle) && Math.abs(item.radialAngle) > 1e-6;
+        if (isRad || hasAngle || cxStr !== '' || cyStr !== '') {
+          const curC = Array.isArray(item.radialCenter) ? item.radialCenter : [0, 0];
+          const nx = cxStr !== '' ? (parseFloat(cxStr) || 0) : curC[0];
+          const ny = cyStr !== '' ? (parseFloat(cyStr) || 0) : curC[1];
+          item.radialCenter = [nx, ny];
+        } else {
+          delete item.radialAngle;
+          delete item.radialCenter;
+        }
+        appliedCount++;
+      }
+      if (appliedCount === 0) {
+        showToast('Selected elements are on a locked layer', 'warn');
+        updateSelectionUI();
+        return;
       }
       pushHistory();
       syncRadialPanelUIFromDoc();
       updateSelectionUI();
       updateMotionLegend();
       requestRender();
-      showToast(`Applied radial settings to ${entries.length} element(s)`);
+      showToast(`Applied radial settings to ${appliedCount} element(s)`);
     });
 
     $('btnSelRadSyncRigid')?.addEventListener('click', () => {

@@ -16,11 +16,12 @@
     if (!Number.isFinite(n)) return '0';
     if (n === 0) return '0';
     const abs = n < 0 ? -n : n;
-    if (abs < 1e9 && abs >= 1e-7) {
+    if (abs < 5e-8) return '0';
+    if (abs < 1e9 && abs >= 1e-6) {
       const rounded = Math.round(n * 1e7) / 1e7;
       return rounded === 0 ? '0' : String(rounded);
     }
-    const rounded = Math.round(n * 1e7) / 1e7;
+    const rounded = abs < 1e9 ? Math.round(n * 1e7) / 1e7 : n;
     if (Object.is(rounded, -0) || rounded === 0) return '0';
     let s = rounded.toFixed(7);
     if (s.indexOf('.') !== -1) {
@@ -115,7 +116,7 @@
   }
 
   function quoteStr(val) {
-    const s = String(val ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    const s = String(val ?? '').replace(/[\r\n]+/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
     return `"${s}"`;
   }
 
@@ -377,7 +378,7 @@
             const closeQ = getCloseQuote(ch);
             if (closeQ) inQuote = closeQ;
             else if (ch === '\n' || ch === ';') break;
-            else if (ch === '/' && text[stmtEnd + 1] === '/') break;
+            else if (ch === '/' && (text[stmtEnd + 1] === '/' || text[stmtEnd + 1] === '*')) break;
           }
           stmtEnd++;
         }
@@ -577,6 +578,18 @@
   }
 
   function createEmptyDoc() {
+    const defaultDistances = [
+      { dist: 200, major: 0, minor: 0 },
+      { dist: 400, major: 4, minor: 0 },
+      { dist: 600, major: 0, minor: 0 },
+      { dist: 800, major: 8, minor: 0 },
+      { dist: 1000, major: 0, minor: 0 },
+      { dist: 1200, major: 12, minor: 0 },
+      { dist: 1400, major: 0, minor: 0 },
+      { dist: 1600, major: 16, minor: 0 },
+      { dist: 1800, major: 0, minor: 0 },
+      { dist: 2000, major: 20, minor: 0 }
+    ];
     return {
       docType: 'sight',
       settings: [
@@ -604,18 +617,7 @@
         { key: 'drawDistanceCorrection', type: 'b', rawValue: 'yes' }
       ],
       header: createDefaultHeader(),
-      distances: [
-        { dist: 200, major: 0, minor: 0 },
-        { dist: 400, major: 4, minor: 0 },
-        { dist: 600, major: 0, minor: 0 },
-        { dist: 800, major: 8, minor: 0 },
-        { dist: 1000, major: 0, minor: 0 },
-        { dist: 1200, major: 12, minor: 0 },
-        { dist: 1400, major: 0, minor: 0 },
-        { dist: 1600, major: 16, minor: 0 },
-        { dist: 1800, major: 0, minor: 0 },
-        { dist: 2000, major: 20, minor: 0 }
-      ],
+      distances: defaultDistances,
       horRanges: [],
       ballistics: [],
       hudWidgets: createDefaultHudWidgets(),
@@ -626,7 +628,7 @@
         },
         {
           name: 'crosshair_distances',
-          rawText: 'crosshair_distances {\n}'
+          rawText: buildDistancesBlock(defaultDistances)
         },
         {
           name: 'crosshair_hor_ranges',
@@ -1608,14 +1610,15 @@
   }
 
   function hasExtraElementProps(el) {
+    const hasRadAngle = Number.isFinite(el.radialAngle) && Math.abs(el.radialAngle) > 1e-6;
+    const needsRadialCenter = !!el.moveRadial || hasRadAngle;
     return !!(
       el.highlight ||
       el.center ||
       el.centerPos ||
       el.moveRadial ||
-      el.radialCenter ||
-      el.radialAngle !== undefined ||
-      el.radialMoveSpeed !== undefined ||
+      hasRadAngle ||
+      (needsRadialCenter && Array.isArray(el.radialCenter) && el.radialCenter.length >= 2) ||
       el.radialRadius ||
       typeof el.drawUpward === 'boolean'
     );
@@ -1623,6 +1626,8 @@
 
   function formatExtraElementProps(el) {
     if (!hasExtraElementProps(el)) return '';
+    const hasRadAngle = Number.isFinite(el.radialAngle) && Math.abs(el.radialAngle) > 1e-6;
+    const needsRadialCenter = !!el.moveRadial || hasRadAngle;
     let s = '';
     if (el.highlight) s += 'highlight:b=yes;';
     if (Array.isArray(el.centerPos) && el.centerPos.length >= 2) {
@@ -1631,13 +1636,13 @@
       s += 'center:b=yes;';
     }
     if (el.moveRadial) s += 'moveRadial:b=yes;';
-    if (Array.isArray(el.radialCenter) && el.radialCenter.length >= 2) {
+    if (needsRadialCenter && Array.isArray(el.radialCenter) && el.radialCenter.length >= 2) {
       s += `radialCenter:p2=${formatNum(el.radialCenter[0])},${formatNum(el.radialCenter[1])};`;
     }
-    if (Number.isFinite(el.radialAngle)) {
+    if ((el.moveRadial && Number.isFinite(el.radialAngle)) || hasRadAngle) {
       s += `radialAngle:r=${formatNum(el.radialAngle)};`;
     }
-    if (Number.isFinite(el.radialMoveSpeed)) {
+    if (el.moveRadial && Number.isFinite(el.radialMoveSpeed)) {
       s += `radialMoveSpeed:r=${formatNum(el.radialMoveSpeed)};`;
     }
     if (Array.isArray(el.radialRadius) && el.radialRadius.length >= 1) {
@@ -1694,6 +1699,117 @@
 
     linesOut.push('');
     return linesOut.join('\n');
+  }
+
+  function sanitizeQuadVertices(tl, tr, br, bl) {
+    const raw = [tl, tr, br, bl];
+    for (let i = 0; i < 4; i++) {
+      const p = raw[i];
+      if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return [];
+    }
+
+    const pts = [];
+    for (let i = 0; i < 4; i++) {
+      const p = raw[i];
+      if (pts.length > 0) {
+        const prev = pts[pts.length - 1];
+        const dx = p.x - prev.x;
+        const dy = p.y - prev.y;
+        if (dx * dx + dy * dy <= 1e-18) continue;
+      }
+      pts.push({ x: p.x, y: p.y });
+    }
+    if (pts.length > 1) {
+      const first = pts[0];
+      const last = pts[pts.length - 1];
+      const dx = first.x - last.x;
+      const dy = first.y - last.y;
+      if (dx * dx + dy * dy <= 1e-18) pts.pop();
+    }
+
+    if (pts.length < 3) return [];
+
+    const emitCwTri = (a, b, c) => {
+      const cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+      if (Math.abs(cross) < 1e-11) return [];
+      if (cross < 0) {
+        return [{
+          tl: { x: a.x, y: a.y },
+          tr: { x: c.x, y: c.y },
+          br: { x: b.x, y: b.y },
+          bl: { x: b.x, y: b.y }
+        }];
+      }
+      return [{
+        tl: { x: a.x, y: a.y },
+        tr: { x: b.x, y: b.y },
+        br: { x: c.x, y: c.y },
+        bl: { x: c.x, y: c.y }
+      }];
+    };
+
+    if (pts.length === 3) {
+      return emitCwTri(pts[0], pts[1], pts[2]);
+    }
+
+    const p0 = pts[0], p1 = pts[1], p2 = pts[2], p3 = pts[3];
+    const properSegIntersect = (a, b, c, d) => {
+      const dx1 = b.x - a.x, dy1 = b.y - a.y;
+      const dx2 = d.x - c.x, dy2 = d.y - c.y;
+      const denom = dx1 * dy2 - dy1 * dx2;
+      if (Math.abs(denom) < 1e-14) return null;
+      const qpx = c.x - a.x, qpy = c.y - a.y;
+      const t = (qpx * dy2 - qpy * dx2) / denom;
+      const u = (qpx * dy1 - qpy * dx1) / denom;
+      if (t > 1e-7 && t < 1 - 1e-7 && u > 1e-7 && u < 1 - 1e-7) {
+        return { x: a.x + t * dx1, y: a.y + t * dy1 };
+      }
+      return null;
+    };
+
+    const cross02 = properSegIntersect(p0, p1, p2, p3);
+    if (cross02) {
+      return [...emitCwTri(p0, cross02, p3), ...emitCwTri(p1, p2, cross02)];
+    }
+    const cross13 = properSegIntersect(p1, p2, p3, p0);
+    if (cross13) {
+      return [...emitCwTri(p0, p1, cross13), ...emitCwTri(p2, p3, cross13)];
+    }
+
+    let area2 = 0;
+    for (let i = 0; i < 4; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % 4];
+      area2 += a.x * b.y - b.x * a.y;
+    }
+    if (Math.abs(area2) < 1e-11) return [];
+
+    const v = area2 < 0 ? [p0, p3, p2, p1] : [p0, p1, p2, p3];
+    let reflexIdx = -1;
+    for (let k = 0; k < 4; k++) {
+      const prev = v[(k + 3) % 4];
+      const cur = v[k];
+      const next = v[(k + 1) % 4];
+      const turn = (cur.x - prev.x) * (next.y - cur.y) - (cur.y - prev.y) * (next.x - cur.x);
+      if (turn < -1e-11) {
+        reflexIdx = k;
+        break;
+      }
+    }
+
+    if (reflexIdx === -1) {
+      return [{
+        tl: { x: v[0].x, y: v[0].y },
+        tr: { x: v[1].x, y: v[1].y },
+        br: { x: v[2].x, y: v[2].y },
+        bl: { x: v[3].x, y: v[3].y }
+      }];
+    }
+
+    return [
+      ...emitCwTri(v[reflexIdx], v[(reflexIdx + 1) % 4], v[(reflexIdx + 2) % 4]),
+      ...emitCwTri(v[reflexIdx], v[(reflexIdx + 2) % 4], v[(reflexIdx + 3) % 4])
+    ];
   }
 
   function serialize(doc, options = {}) {
@@ -1764,13 +1880,20 @@
     const allQuads = doc.quads || [];
     const allCircles = doc.circles || [];
     const allTexts = doc.texts || [];
+    const headerDefaultTh = !!(doc.header && doc.header.thousandth === true);
+    const fmtThousandthProp = (el) => {
+      if (el.thousandth) return 'thousandth:b=true;';
+      return headerDefaultTh ? 'thousandth:b=false;' : '';
+    };
 
     linesOut.push('drawLines{');
     for (let i = 0, len = allLines.length; i < len; i++) {
       const l = allLines[i];
       if (excludeBaseLayer && l.layer === 'base') continue;
+      if (!Number.isFinite(l.x1) || !Number.isFinite(l.y1) || !Number.isFinite(l.x2) || !Number.isFinite(l.y2)) continue;
+      if (Math.hypot(l.x2 - l.x1, l.y2 - l.y1) < 1e-7) continue;
       const isMove = !l.moveRadial && !!l.move;
-      const th = l.thousandth ? 'thousandth:b=true;' : '';
+      const th = fmtThousandthProp(l);
       const extra = hasExtraElementProps(l) ? formatExtraElementProps(l) : '';
       linesOut.push(
         `  line {line:p4=${formatNum(l.x1)},${formatNum(l.y1)},${formatNum(l.x2)},${formatNum(l.y2)};move:b=${isMove ? 'true' : 'false'};${th}${extra}}`
@@ -1783,18 +1906,23 @@
       for (let i = 0, len = allQuads.length; i < len; i++) {
         const q = allQuads[i];
         if (excludeBaseLayer && q.layer === 'base') continue;
-        if (!hasQuads) {
-          linesOut.push('');
-          linesOut.push('drawQuads{');
-          hasQuads = true;
-        }
+        const safeQuads = sanitizeQuadVertices(q.tl, q.tr, q.br, q.bl);
+        if (safeQuads.length === 0) continue;
         const isMove = !q.moveRadial && !!q.move;
-        const mv = isMove ? 'move:b=true;' : '';
-        const th = q.thousandth ? 'thousandth:b=true;' : '';
+        const mv = `move:b=${isMove ? 'true' : 'false'};`;
+        const th = fmtThousandthProp(q);
         const extra = hasExtraElementProps(q) ? formatExtraElementProps(q) : '';
-        linesOut.push(
-          `  quad {tl:p2=${formatNum(q.tl.x)},${formatNum(q.tl.y)};tr:p2=${formatNum(q.tr.x)},${formatNum(q.tr.y)};br:p2=${formatNum(q.br.x)},${formatNum(q.br.y)};bl:p2=${formatNum(q.bl.x)},${formatNum(q.bl.y)};${mv}${th}${extra}}`
-        );
+        for (let si = 0; si < safeQuads.length; si++) {
+          const sq = safeQuads[si];
+          if (!hasQuads) {
+            linesOut.push('');
+            linesOut.push('drawQuads{');
+            hasQuads = true;
+          }
+          linesOut.push(
+            `  quad {tl:p2=${formatNum(sq.tl.x)},${formatNum(sq.tl.y)};tr:p2=${formatNum(sq.tr.x)},${formatNum(sq.tr.y)};br:p2=${formatNum(sq.br.x)},${formatNum(sq.br.y)};bl:p2=${formatNum(sq.bl.x)},${formatNum(sq.bl.y)};${mv}${th}${extra}}`
+          );
+        }
       }
       if (hasQuads) linesOut.push('}');
     }
@@ -1804,16 +1932,20 @@
       for (let i = 0, len = allCircles.length; i < len; i++) {
         const c = allCircles[i];
         if (excludeBaseLayer && c.layer === 'base') continue;
+        if (!Number.isFinite(c.x) || !Number.isFinite(c.y) || !Number.isFinite(c.diameter) || c.diameter <= 1e-7) continue;
         if (!hasCircles) {
           linesOut.push('');
           linesOut.push('drawCircles{');
           hasCircles = true;
         }
         const isMove = !c.moveRadial && !!c.move;
-        const th = c.thousandth ? 'thousandth:b=true;' : '';
+        const th = fmtThousandthProp(c);
         const extra = hasExtraElementProps(c) ? formatExtraElementProps(c) : '';
+        const sizeVal = Math.max(0.1, Number.isFinite(c.size) ? c.size : 1.5);
+        const sAng = Number.isFinite(c.startAngle) ? c.startAngle : 0;
+        const eAng = Number.isFinite(c.endAngle) ? c.endAngle : 360;
         linesOut.push(
-          `  circle {segment:p2=${formatNum(c.startAngle)},${formatNum(c.endAngle)};pos:p2=${formatNum(c.x)},${formatNum(c.y)};diameter:r=${formatNum(c.diameter)};size:r=${formatNum(c.size)};move:b=${isMove ? 'true' : 'false'};${th}${extra}}`
+          `  circle {segment:p2=${formatNum(sAng)},${formatNum(eAng)};pos:p2=${formatNum(c.x)},${formatNum(c.y)};diameter:r=${formatNum(c.diameter)};size:r=${formatNum(sizeVal)};move:b=${isMove ? 'true' : 'false'};${th}${extra}}`
         );
       }
       if (hasCircles) linesOut.push('}');
@@ -1824,16 +1956,18 @@
       for (let i = 0, len = allTexts.length; i < len; i++) {
         const t = allTexts[i];
         if (excludeBaseLayer && t.layer === 'base') continue;
+        if (!Number.isFinite(t.x) || !Number.isFinite(t.y) || !t.text || String(t.text).length === 0) continue;
         if (!hasTexts) {
           linesOut.push('');
           linesOut.push('drawTexts{');
           hasTexts = true;
         }
         const isMove = !t.moveRadial && !!t.move;
-        const th = t.thousandth ? 'thousandth:b=true;' : '';
+        const th = fmtThousandthProp(t);
         const extra = hasExtraElementProps(t) ? formatExtraElementProps(t) : '';
+        const sizeVal = Math.max(0.05, Number.isFinite(t.size) ? t.size : 1);
         linesOut.push(
-          `  text {text:t=${quoteStr(t.text)};align:i=${Math.round(t.align || 0)};pos:p2=${formatNum(t.x)},${formatNum(t.y)};move:b=${isMove ? 'true' : 'false'};size:r=${formatNum(t.size)};${extra}${th}}`
+          `  text {text:t=${quoteStr(t.text)};align:i=${Math.round(t.align || 0)};pos:p2=${formatNum(t.x)},${formatNum(t.y)};move:b=${isMove ? 'true' : 'false'};size:r=${formatNum(sizeVal)};${extra}${th}}`
         );
       }
       if (hasTexts) linesOut.push('}');
@@ -1855,6 +1989,7 @@
     buildHudWidgetBlock,
     buildReticleBlock,
     synthesizeStaticSightGeometry,
+    sanitizeQuadVertices,
     HUD_WIDGET_ORDER,
     nextId,
     formatNum
