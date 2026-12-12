@@ -110,7 +110,7 @@ Positioned directly above the canvas stage for rapid optic inspection without le
 - **`Range Preview`**: Opens the floating **Rangefinder & Circular Dial Simulator** bar at the bottom of the canvas so you can scrub (`0–3200 m`, configurable **`Max`** up to `10,000 m`), auto-play, choose shell velocities, simulate optic zoom (`0.50x–3.50x`), trigger **`RF / Reload`** (live laser rangefinding progress bar + gun reload countdown), and watch circular rangefinders (`radial:b=yes`, `ballistics`, `moveRadial:b=yes`) and range ladders animate live.
 - **6 Optic Preview Modes (`Day` / `Illum` / `Thermal` / `NVG` / `CAD` / `Motion`)**:
   - **`Day`**: Daytime olive optic field using `Day Color` (`crosshairColor`), with live swatch preview.
-  - **`Illum`**: Night/dark optic view with backlit glow using `Light Color` (`crosshairLightColor`), with live swatch preview.
+  - **`Illum`**: Night/dark optic view using `Illum Color` (`crosshairLightColor`), with live swatch preview.
   - **`Thermal`**: Thermal gunner sight preview honoring `Thermal Color` (`crosshairThermalColor`) and each HUD widget's `thermalColor` / `thermalTextColor`.
   - **`NVG`**: Night-vision optic preview honoring `NVG Color` (`crosshairNvColor`) and each HUD widget's `nvColor` / `nightVisionTextColor`.
   - **`CAD`**: High-contrast dark slate blueprint view for crisp precision editing.

@@ -4995,7 +4995,7 @@
         bgScope: '#1a201b',
         bgScopeEdge: '#101411',
         reticle: stroke,
-        glow: c.a > 15 ? `rgba(${c.r},${c.g},${c.b},0.65)` : 'rgba(255, 56, 56, 0.65)',
+        glow: null,
         grid: 'rgba(255, 255, 255, 0.06)',
         axis: 'rgba(255, 110, 110, 0.25)',
         crosshair: stroke
@@ -5005,13 +5005,12 @@
       const c = h.crosshairThermalColor;
       const hasC = c && Number.isFinite(c.r) && c.a > 15;
       const stroke = hasC ? `rgba(${c.r},${c.g},${c.b},${c.a / 255})` : 'rgba(242, 248, 255, 0.96)';
-      const lum = hasC ? (c.r + c.g + c.b) : 745;
       return {
         bgOuter: '#050608',
         bgScope: '#3a414a',
         bgScopeEdge: '#20252b',
         reticle: stroke,
-        glow: lum > 60 ? `rgba(${hasC ? c.r : 200},${hasC ? c.g : 230},${hasC ? c.b : 255},0.35)` : null,
+        glow: null,
         grid: 'rgba(255, 255, 255, 0.06)',
         axis: 'rgba(220, 240, 255, 0.25)',
         crosshair: stroke
@@ -5021,13 +5020,12 @@
       const c = h.crosshairNvColor;
       const hasC = c && Number.isFinite(c.r) && c.a > 15;
       const stroke = hasC ? `rgba(${c.r},${c.g},${c.b},${c.a / 255})` : 'rgba(110, 255, 145, 0.95)';
-      const lum = hasC ? (c.r + c.g + c.b) : 510;
       return {
         bgOuter: '#030804',
         bgScope: '#11381b',
         bgScopeEdge: '#071a0c',
         reticle: stroke,
-        glow: lum > 60 ? `rgba(${hasC ? c.r : 74},${hasC ? c.g : 222},${hasC ? c.b : 128},0.48)` : null,
+        glow: null,
         grid: 'rgba(74, 222, 128, 0.07)',
         axis: 'rgba(74, 222, 128, 0.25)',
         crosshair: stroke
@@ -5035,8 +5033,8 @@
     }
     // Day mode
     const c = h.crosshairColor;
-    const reticleColor = c.a > 20 ? `rgba(${c.r},${c.g},${c.b},${c.a / 255})` : 'rgba(12, 14, 18, 0.95)';
-    const chColor = c.a > 0 ? `rgba(${c.r},${c.g},${c.b},${c.a / 255})` : 'rgba(12, 14, 18, 0.28)';
+    const reticleColor = c.a > 20 ? `rgba(${c.r},${c.g},${c.b},${c.a / 255})` : 'rgba(0, 0, 0, 1)';
+    const chColor = c.a > 0 ? `rgba(${c.r},${c.g},${c.b},${c.a / 255})` : 'rgba(0, 0, 0, 1)';
     return {
       bgOuter: '#2b333b',
       bgScope: '#6d7c64',
@@ -5569,12 +5567,7 @@
       }
     }
 
-    if (!fastMode && theme.glow && totalCount < 1500) {
-      targetCtx.shadowColor = theme.glow;
-      targetCtx.shadowBlur = 7;
-    } else {
-      targetCtx.shadowBlur = 0;
-    }
+    targetCtx.shadowBlur = 0;
 
     if (entriesOverride) {
       const qList = [];
@@ -7014,10 +7007,7 @@
     const gunShiftY = dropCanvas * signY;
 
     ctx.save();
-    if (theme.glow) {
-      ctx.shadowColor = theme.glow;
-      ctx.shadowBlur = 7;
-    }
+    ctx.shadowBlur = 0;
 
     if (bDoc) {
       const bh = bDoc.header || {};
@@ -15099,7 +15089,7 @@
       if (!el) return;
       el.style.backgroundColor = (c && c.a > 15) ? rgbToHex(c.r, c.g, c.b) : fallbackCss;
     };
-    setSwatch('swatchModeDay', dayC, '#181818');
+    setSwatch('swatchModeDay', dayC, '#000000');
     setSwatch('swatchModeLight', lightC, '#ff4040');
     setSwatch('swatchModeNvg', nvC, '#6eff91');
     setSwatch('swatchModeThermal', thC, '#f2f8ff');
