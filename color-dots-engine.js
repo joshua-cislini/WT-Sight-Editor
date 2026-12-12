@@ -166,8 +166,8 @@
       };
     }
 
-    const targetBudget = Math.max(1, Math.min(8000, parseInt(params.budget, 10) || 3000));
-    const edgeSensitivity = Math.max(0.1, Math.min(3.0, parseFloat(params.edgeSensitivity) || 1.0));
+    const targetBudget = Math.max(1, Math.min(8000, parseInt(params.budget, 10) || 8000));
+    const edgeSensitivity = Math.max(0.1, Math.min(3.0, parseFloat(params.edgeSensitivity) || 3.0));
     const clampToRect = params.clampToRect !== false;
     const preserveAlpha = params.preserveAlpha !== false;
 

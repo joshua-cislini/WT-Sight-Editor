@@ -644,6 +644,67 @@
     };
   }
 
+  function createBlankDoc() {
+    const doc = createEmptyDoc();
+    doc.header.drawCentralLineVert = false;
+    doc.header.drawCentralLineHorz = false;
+    doc.header.drawDistanceCorrection = false;
+    doc.header.drawAdditionalLines = false;
+    doc.header.radial = false;
+    doc.header.circleMode = false;
+    doc.header.reticle = {
+      included: false,
+      overridden: false,
+      lineWidth: 0,
+      fontSize: 0.7
+    };
+
+    doc.distances = [];
+    doc.horRanges = [];
+    doc.ballistics = [];
+
+    for (const name of HUD_WIDGET_ORDER) {
+      if (doc.hudWidgets[name]) {
+        doc.hudWidgets[name].included = false;
+        doc.hudWidgets[name].visible = false;
+      }
+    }
+
+    const offKeys = new Set([
+      'drawCentralLineVert',
+      'drawCentralLineHorz',
+      'drawDistanceCorrection'
+    ]);
+    for (const s of doc.settings) {
+      if (offKeys.has(s.key)) {
+        s.rawValue = 'no';
+      }
+    }
+    upsertSetting(doc.settings, 'drawAdditionalLines', 'b', 'no');
+
+    const distBlock = doc.preservedBlocks.find((b) => b.name === 'crosshair_distances');
+    if (distBlock) {
+      distBlock.rawText = 'crosshair_distances {\n}';
+    }
+    const horBlock = doc.preservedBlocks.find((b) => b.name === 'crosshair_hor_ranges');
+    if (horBlock) {
+      horBlock.rawText = 'crosshair_hor_ranges {\n}';
+    }
+
+    for (const k of [
+      'drawCentralLineVert',
+      'drawCentralLineHorz',
+      'drawDistanceCorrection',
+      'drawAdditionalLines',
+      'crosshair_distances',
+      'ballistics'
+    ]) {
+      doc.modifiedHeaderKeys.add(k);
+    }
+
+    return doc;
+  }
+
   function createEmptyHudPresetDoc(template = 'pro') {
     const header = createDefaultHeader();
     header.crosshairPreset = 'Default_Sight';
@@ -909,9 +970,18 @@
       doc.docType = 'hud_preset';
     }
 
+    const hasVisibleHudWidget = HUD_WIDGET_ORDER.some((k) => doc.hudWidgets[k]?.included && doc.hudWidgets[k]?.visible !== false);
+    const isExplicitBlankSight =
+      !doc.header.crosshairPreset &&
+      doc.header.drawCentralLineVert === false &&
+      doc.header.drawCentralLineHorz === false &&
+      doc.distances.length === 0 &&
+      doc.horRanges.length === 0 &&
+      !hasVisibleHudWidget;
+
     // Auto-synthesize static wireframe geometry only for classic preset sights (e.g. 4.blk / 5.blk),
-    // keeping tank_sight_presets HUD files clean (they render live HUD widgets + reticle backdrop directly).
-    if (forceSynthesizeStatic || (autoSynthesizeStatic && totalCustomShapes === 0 && items.length > 0 && !doc.header.radial && doc.ballistics.length === 0 && doc.docType !== 'hud_preset')) {
+    // keeping tank_sight_presets HUD files and explicitly blank sights clean.
+    if (forceSynthesizeStatic || (autoSynthesizeStatic && !isExplicitBlankSight && totalCustomShapes === 0 && items.length > 0 && !doc.header.radial && doc.ballistics.length === 0 && doc.docType !== 'hud_preset')) {
       synthesizeStaticSightGeometry(doc, defaultLayer);
     }
 
@@ -1986,6 +2056,7 @@
     parse,
     serialize,
     createEmptyDoc,
+    createBlankDoc,
     createEmptyHudPresetDoc,
     createDefaultHudWidgets,
     createDefaultBullet,

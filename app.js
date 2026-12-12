@@ -11992,7 +11992,7 @@
     if (!img) return '';
     const { cx0, cy0, cx1, cy1 } = getColorDotsCropRect();
     const maxDim = parseInt($('selColorDotRes')?.value, 10) || 640;
-    const detail = parseFloat($('rngColorDotDetail')?.value) || 1.5;
+    const detail = parseFloat($('rngColorDotDetail')?.value) || 3.0;
     const clamp = !!$('chkColorDotClamp')?.checked;
     const alpha = !!$('chkColorDotAlpha')?.checked;
     const activeName = state.refImage.name || state.toneImage.name || 'ref';
@@ -12073,7 +12073,7 @@
   }
 
   function applyColorDotsPreviewSlice() {
-    const desiredCount = Math.max(1, parseInt($('rngColorDotCount')?.value, 10) || 4000);
+    const desiredCount = Math.max(1, parseInt($('rngColorDotCount')?.value, 10) || 8000);
     const full = state.colorDots.fullElements || [];
     const sliced = full.length > desiredCount ? full.slice(0, desiredCount) : full;
     state.tracePreview.lines = [];
@@ -12177,11 +12177,11 @@
     if (!sampled) return Promise.resolve([]);
 
     const runId = ++state.colorDots.runId;
-    const desiredBudget = Math.max(100, Math.min(8000, parseInt($('rngColorDotCount')?.value, 10) || 4000));
+    const desiredBudget = Math.max(100, Math.min(8000, parseInt($('rngColorDotCount')?.value, 10) || 8000));
     const genBudget = Math.min(8000, Math.max(desiredBudget, 4000));
     const params = {
       budget: genBudget,
-      edgeSensitivity: parseFloat($('rngColorDotDetail')?.value) || 1.5,
+      edgeSensitivity: parseFloat($('rngColorDotDetail')?.value) || 3.0,
       clampToRect: !!$('chkColorDotClamp')?.checked,
       preserveAlpha: !!$('chkColorDotAlpha')?.checked
     };
@@ -12392,7 +12392,7 @@
     }
     if (state.tracePreview.timer) clearTimeout(state.tracePreview.timer);
     if ($('selTraceMode')?.value === 'colorDots') {
-      const desiredCount = Math.max(100, parseInt($('rngColorDotCount')?.value, 10) || 4000);
+      const desiredCount = Math.max(100, parseInt($('rngColorDotCount')?.value, 10) || 8000);
       const curSig = buildColorDotsSourceSig();
       const hasMatchingCache = state.colorDots.fullElements.length > 0 &&
         state.colorDots.sourceCropSig === curSig &&
@@ -12523,7 +12523,7 @@
     const traceMode = $('selTraceMode')?.value || 'centerline';
 
     if (traceMode === 'colorDots') {
-      const desiredCount = Math.max(1, parseInt($('rngColorDotCount')?.value, 10) || 4000);
+      const desiredCount = Math.max(1, parseInt($('rngColorDotCount')?.value, 10) || 8000);
       if (state.colorDots.running && state.colorDots.activePromise) {
         showTaskProgress('Finishing Color Dot Mosaic...', activeName, null);
         try {
@@ -15180,16 +15180,28 @@
     $('btnNewBlank').addEventListener('click', () => {
       state.fileHandle = null;
       state.fileName = 'custom_sight.blk';
-      state.doc = BlkParser.createEmptyDoc();
+      state.doc = BlkParser.createBlankDoc();
       invalidateDocCaches();
       state.selection.clear();
+      state.lastTraceIds.clear();
+
+      state.options.showTicks = false;
+      state.options.showHudOverlay = false;
+      if ($('chkShowTicks')) $('chkShowTicks').checked = false;
+      if ($('chkShowHudOverlay')) $('chkShowHudOverlay').checked = false;
+
       state.hudEditor.editOnCanvas = false;
+      if ($('chkHudEditOnCanvas')) $('chkHudEditOnCanvas').checked = false;
       state.hudBackdrop.customName = '';
       state.hudBackdrop.customText = '';
       state.hudBackdrop.doc = null;
       state.hudBackdrop.key = '';
       state.hudSim.active = false;
       if ($('btnRangeSimHud')) $('btnRangeSimHud').classList.remove('active');
+      state.rangePreview.showGuides = false;
+      if ($('chkPreviewGuides')) $('chkPreviewGuides').checked = false;
+      setRangePreviewOpen(false);
+
       $('activeFileName').textContent = state.fileName;
       syncHeaderUIFromDoc();
       syncRadialPanelUIFromDoc();
@@ -15197,8 +15209,10 @@
       autoConfigurePreviewForDoc();
       resetHistory();
       updateSelectionUI();
+      updateTraceBudgetUI();
       centerOrigin();
-      showToast('Created blank custom sight');
+      requestRender();
+      showToast('Created blank custom sight (HUD, ticks & range off)');
     });
 
     $('btnOpenBlk').addEventListener('click', () => $('fileOpenBlk').click());
@@ -15878,20 +15892,20 @@
     });
 
     $('rngColorDotCount')?.addEventListener('input', (e) => {
-      const v = parseInt(e.target.value, 10) || 4000;
+      const v = parseInt(e.target.value, 10) || 8000;
       if ($('lblColorDotCount')) $('lblColorDotCount').textContent = `${v} dots`;
       if ($('selTraceMode')?.value === 'colorDots' && state.colorDots.fullElements.length > 0 && !state.colorDots.running) {
         applyColorDotsPreviewSlice();
       }
     });
     $('rngColorDotCount')?.addEventListener('change', (e) => {
-      const v = parseInt(e.target.value, 10) || 4000;
+      const v = parseInt(e.target.value, 10) || 8000;
       if ($('selTraceMode')?.value === 'colorDots' && getActiveRefImage() && v > state.colorDots.fullElements.length) {
         scheduleColorDotsRegen(80);
       }
     });
     $('rngColorDotDetail')?.addEventListener('input', (e) => {
-      const v = parseFloat(e.target.value) || 1.5;
+      const v = parseFloat(e.target.value) || 3.0;
       if ($('lblColorDotDetail')) $('lblColorDotDetail').textContent = `${v.toFixed(1)}x`;
     });
     $('rngColorDotDetail')?.addEventListener('change', () => {
