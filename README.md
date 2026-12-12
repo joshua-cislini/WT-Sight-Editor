@@ -476,13 +476,13 @@ Showcase image original artist: **@kiyasha81**
 
 ---
 
+## License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+
+---
+
 > [!NOTE]
 > **Disclaimer:**\
 > I am by no means a web developer. My background is primarily in C, embedded C, C++, and C#. \
 > Any web projects here are built purely for recreational purposes with the assistance of AI coding agents.
-
----
-
-## License
-
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
