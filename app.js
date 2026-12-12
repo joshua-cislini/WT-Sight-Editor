@@ -61,7 +61,7 @@
     sightsCatalog: {}, // { [name]: rawBlkString }
     lastPresetsStamp: window.WT_PRESETS_STAMP || 0,
 
-    doc: BlkParser.createEmptyDoc(),
+    doc: BlkParser.createBlankDoc(),
     previewMode: 'day', // 'day' | 'light' | 'thermal' | 'nvg' | 'blueprint' | 'motion'
     tool: 'select',
     spacePanning: false,
@@ -84,11 +84,11 @@
       snapGrid: false,
       snapVertex: true,
       showGrid: true,
-      showTicks: true,
+      showTicks: false,
       colorLayers: false,
       colorMotion: false,
       contrastHalo: false,
-      showHudOverlay: true,
+      showHudOverlay: false,
       exportBase: true,
       overlayMode: 'append', // 'append' | 'replace'
       gridStep: 0.025,
@@ -214,7 +214,7 @@
       dragK: 0.00011,
       zoomMult: 1.0,
       shellKey: 'auto',
-      showGuides: true,
+      showGuides: false,
       playDir: 1,
       pauseUntil: 0,
       lastTs: 0

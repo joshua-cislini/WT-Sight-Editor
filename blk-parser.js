@@ -411,7 +411,7 @@
       rangefinder: {
         name: 'rangefinder',
         included: false,
-        visible: true,
+        visible: false,
         textColor: cloneColor(green),
         bgColor: cloneColor(transparent),
         nightVisionTextColor: cloneColor(redOrange),
@@ -431,7 +431,7 @@
       turret: {
         name: 'turret',
         included: false,
-        visible: true,
+        visible: false,
         color: cloneColor(green),
         lightColor: cloneColor(redOrange),
         nvColor: cloneColor(redOrange),
@@ -443,7 +443,7 @@
       fov: {
         name: 'fov',
         included: false,
-        visible: true,
+        visible: false,
         color: cloneColor(green),
         lightColor: cloneColor(redOrange),
         nvColor: cloneColor(redOrange),
@@ -452,7 +452,7 @@
       gunReady: {
         name: 'gunReady',
         included: false,
-        visible: true,
+        visible: false,
         color: cloneColor(blue),
         lightColor: cloneColor(redOrange),
         nvColor: cloneColor(redOrange),
@@ -468,7 +468,7 @@
       bulletType: {
         name: 'bulletType',
         included: false,
-        visible: true,
+        visible: false,
         isShortName: false,
         textColor: cloneColor(green),
         bgColor: cloneColor(transparent),
@@ -1477,6 +1477,7 @@
     const defaults = createDefaultHudWidgets();
     const w = defaults[name] ? { ...defaults[name] } : { name, visible: true };
     w.included = true;
+    w.visible = true;
 
     if (props.visible) w.visible = parseBool(props.visible.rawValue);
     if (props.position) {
