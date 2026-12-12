@@ -8,6 +8,9 @@
   const BASE_SCALE = 700;
   const MAX_HISTORY = 50;
   const WT_RECOMMENDED_LIMIT = 8000;
+  const MAX_RANGE_PREVIEW_DISTANCE = 10000;
+  const MAX_TRACE_DIM = 2560;
+  const MAX_TRACE_PIXELS = 5000000;
   const MOTION_COLORS = {
     static: '#e5e5e5',
     vertical: '#38bdf8',
@@ -16,6 +19,25 @@
   const LAYER_COLORS = {
     base: '#38bdf8',
     draw: '#34d399'
+  };
+  const AUTOSAVE_STORAGE_KEY = 'wt_reticle_studio_autosave_v1';
+  const WT_TEXT_METRICS = (window.ColorDotsEngine && window.ColorDotsEngine.WT_TEXT_METRICS) || {
+    DOT_GLYPH: '\u2512',
+    HBAR_GLYPH: '\u252A',
+    VBAR_GLYPH: '\u2503',
+    SIZE_SCALE: 0.018,
+    BASELINE_OFFSET: 0.43,
+    CAP_HEIGHT_EM: 0.711,
+    LETTER_SPACING_EM: -0.04,
+    X_OFFSET_EM: 0.018,
+    CIRCLE_SCALE: 0.96,
+    CIRCLE_RADIUS_EM: (754.0 / 2048) * 0.96,
+    CIRCLE_CENTER_Y_RAW_EM: 648.5 / 2048,
+    CIRCLE_TOTAL_EM: 2043.0 / 2048,
+    CIRCLE_ARC_X_EM: 0.49885,
+    CIRCLE_ARC_Y_OFFSET_EM: 0.43 - 0.3555,
+    RENDERED_X_SHIFT_EM: 0.018 + 0.5 * (1 - 0.96) - 0.5 * (1 - 0.96) * (2043.0 / 2048),
+    RENDERED_Y_SHIFT_EM: 0.43 - (0.3555 - 0.96 * 0.3166) - 0.96 * (648.5 / 2048)
   };
 
   function syncThemeColorsFromCss() {
@@ -47,7 +69,8 @@
     cam: {
       x: 0,
       y: 0,
-      scale: BASE_SCALE
+      scale: BASE_SCALE,
+      viewRot: 0
     },
 
     layers: {
@@ -64,6 +87,7 @@
       showTicks: true,
       colorLayers: false,
       colorMotion: false,
+      contrastHalo: false,
       showHudOverlay: true,
       exportBase: true,
       overlayMode: 'append', // 'append' | 'replace'
@@ -71,21 +95,32 @@
       defaultMove: false,
       defaultThousandth: false,
       defaultMoveRadial: false,
+      marqueeMode: 'box', // 'box' | 'lasso'
+      selectFilter: 'all', // 'all' | 'line' | 'quad' | 'circle' | 'text'
       brushMode: 'lines', // 'lines' | 'quadRibbon' | 'closedFill'
       simplifyTol: 0.0012,
       brushWidth: 0.004,
       brushStabilizer: 0.35,
       brushTaper: false,
+      brushRoundCaps: false,
       splineMode: 'lines', // 'lines' | 'quadRibbon'
       splineSegs: 12,
       shapeMode: 'lines', // 'lines' | 'quads' | 'nativeCircle'
       circleSegs: 36,
       arcStart: 0,
       arcEnd: 360,
-      stampType: 'chevron', // 'chevron' | 'star' | 'ngon' | 'cross'
+      stampType: 'chevron', // 'chevron' | 'star' | 'sparkle' | 'ngon' | 'cross' | 'heart' | 'checkmark'
       stampPoints: 5,
       stampInner: 0.45,
-      eraserRadius: 16
+      eraserMode: 'split', // 'split' | 'whole'
+      eraserFilter: 'all', // 'all' | 'line' | 'quad' | 'circle' | 'text'
+      eraserRadius: 16,
+      hatchInput: 'wand', // 'wand' | 'poly'
+      hatchOutput: 'lines', // 'lines' | 'cross' | 'quads' | 'solid'
+      hatchAngle: 45,
+      hatchSpacing: 0.012,
+      hatchWidth: 0.004,
+      wandGapPx: 2
     },
 
     refImage: {
@@ -100,6 +135,16 @@
       rotation: 0
     },
 
+    toneImage: {
+      img: null,
+      name: '',
+      visible: false,
+      opacity: 0.45,
+      offsetX: 0,
+      offsetY: 0,
+      scaleMult: 1.0
+    },
+
     traceCrop: {
       active: false,
       editing: false,
@@ -112,10 +157,29 @@
     tracePreview: {
       lines: [],
       quads: [],
+      texts: [],
       maskCanvas: null,
+      meta: { outlines: 0, hatch: 0, solid: 0, gridW: 0, gridH: 0, capped: false },
+      version: 0,
       dirty: false,
       timer: null
     },
+    colorDots: {
+      runId: 0,
+      running: false,
+      worker: null,
+      rafId: 0,
+      regenTimer: 0,
+      session: null,
+      activePromise: null,
+      resolveRun: null,
+      fullElements: [],
+      sourceCropSig: '',
+      percent: 0,
+      stage: ''
+    },
+    eyedropper: null,
+    autosaveTimer: 0,
     lastTraceIds: new Set(),
     optimizerBaseline: null,
     selOptimizerBaseline: null,
@@ -195,6 +259,7 @@
   const elHudCoords = $('hudCoords');
   const elSelTracePreviewStyle = $('selTracePreviewStyle');
   const elChkTraceLivePreview = $('chkTraceLivePreview');
+  const elChkTraceTrueWidth = $('chkTraceTrueWidth');
   const elDebugWidget = $('debugPerfWidget');
   const elBtnDebugStats = $('btnDebugStats');
   const elDbgFps = $('dbgFps');
@@ -314,18 +379,154 @@
   // =========================================================================
   // Utility & Coordinate Math
   // =========================================================================
-  function worldToScreen(wx, wy) {
+  let renderingRotatedCtx = false;
+
+  function worldToStage(wx, wy) {
     return {
       x: canvasW / 2 + (wx - state.cam.x) * state.cam.scale,
       y: canvasH / 2 + (wy - state.cam.y) * state.cam.scale
     };
   }
 
-  function screenToWorld(sx, sy) {
+  function withViewRotation(targetCtx, fn) {
+    const vr = state.cam.viewRot || 0;
+    if (Math.abs(vr) < 1e-7) {
+      fn();
+      return;
+    }
+    targetCtx.save();
+    targetCtx.translate(canvasW * 0.5, canvasH * 0.5);
+    targetCtx.rotate(vr);
+    targetCtx.translate(-canvasW * 0.5, -canvasH * 0.5);
+    const prevRot = renderingRotatedCtx;
+    renderingRotatedCtx = true;
+    try {
+      fn();
+    } finally {
+      renderingRotatedCtx = prevRot;
+      targetCtx.restore();
+    }
+  }
+
+  function stageToScreen(stx, sty) {
+    const vr = state.cam.viewRot || 0;
+    if (Math.abs(vr) < 1e-7) return { x: stx, y: sty };
+    const cx = canvasW * 0.5;
+    const cy = canvasH * 0.5;
+    const dx = stx - cx;
+    const dy = sty - cy;
+    const cos = Math.cos(vr);
+    const sin = Math.sin(vr);
     return {
-      x: (sx - canvasW / 2) / state.cam.scale + state.cam.x,
-      y: (sy - canvasH / 2) / state.cam.scale + state.cam.y
+      x: cx + dx * cos - dy * sin,
+      y: cy + dx * sin + dy * cos
     };
+  }
+
+  function screenToStage(sx, sy) {
+    const vr = state.cam.viewRot || 0;
+    if (Math.abs(vr) < 1e-7) return { x: sx, y: sy };
+    const cx = canvasW * 0.5;
+    const cy = canvasH * 0.5;
+    const dx = sx - cx;
+    const dy = sy - cy;
+    const cos = Math.cos(vr);
+    const sin = Math.sin(vr);
+    return {
+      x: cx + dx * cos + dy * sin,
+      y: cy - dx * sin + dy * cos
+    };
+  }
+
+  function worldToScreen(wx, wy) {
+    const st = worldToStage(wx, wy);
+    return renderingRotatedCtx ? st : stageToScreen(st.x, st.y);
+  }
+
+  function screenToWorld(sx, sy) {
+    const st = screenToStage(sx, sy);
+    return {
+      x: (st.x - canvasW / 2) / state.cam.scale + state.cam.x,
+      y: (st.y - canvasH / 2) / state.cam.scale + state.cam.y
+    };
+  }
+
+  function getViewSpanHalfExtents() {
+    const vr = state.cam.viewRot || 0;
+    if (Math.abs(vr) < 1e-7) {
+      return { halfW: canvasW * 0.5, halfH: canvasH * 0.5 };
+    }
+    const diag = Math.hypot(canvasW * 0.5, canvasH * 0.5);
+    return { halfW: diag, halfH: diag };
+  }
+
+  function setVisualRotationDeg(deg) {
+    let norm = ((deg % 360) + 360) % 360;
+    if (norm > 180) norm -= 360;
+    state.cam.viewRot = (norm * Math.PI) / 180;
+    const btn = $('btnViewRotReset');
+    if (btn) btn.textContent = `${Math.round(norm)}°`;
+    requestViewRender();
+  }
+
+  function getTextFontMult(header = state.doc.header) {
+    const r = header?.reticle;
+    if (r && r.included && r.overridden) {
+      return Math.max(0.05, r.fontSize || 0.7);
+    }
+    return Math.max(0.05, header?.fontSizeMult || 1);
+  }
+
+  function isSoloWtCircleText(t) {
+    return !!(t && t.text === WT_TEXT_METRICS.DOT_GLYPH);
+  }
+
+  function isSoloWtHBarText(t) {
+    return !!(t && t.text === WT_TEXT_METRICS.HBAR_GLYPH);
+  }
+
+  function getWtTextCircleWorld(t, milScale, dropCanvas, effFontMult = getTextFontMult()) {
+    const th = !!t.thousandth;
+    const xf = getElementRadialTransform('text', t, milScale, dropCanvas);
+    let wx = toCanvasUnit(t.x, th, milScale);
+    let wy = toCanvasUnit(t.y, th, milScale);
+    if (xf.totalRad) {
+      const p = rotatePointCCW(wx, wy, xf.rcx, xf.rcy, xf.totalRad);
+      wx = p.x;
+      wy = p.y;
+    }
+    wy += xf.shiftY;
+    const safeSize = (typeof t.size === 'number' && t.size > 0) ? t.size : 1;
+    const fontSizeSight = safeSize * WT_TEXT_METRICS.SIZE_SCALE * effFontMult;
+    const align = t.align || 0;
+    let shiftX = WT_TEXT_METRICS.RENDERED_X_SHIFT_EM;
+    if (align === 1) shiftX = WT_TEXT_METRICS.X_OFFSET_EM + WT_TEXT_METRICS.CIRCLE_ARC_X_EM;
+    else if (align === -1) shiftX = WT_TEXT_METRICS.X_OFFSET_EM - WT_TEXT_METRICS.CIRCLE_TOTAL_EM + WT_TEXT_METRICS.CIRCLE_ARC_X_EM;
+    return {
+      cx: wx + shiftX * fontSizeSight,
+      cy: wy + WT_TEXT_METRICS.RENDERED_Y_SHIFT_EM * fontSizeSight,
+      r: WT_TEXT_METRICS.CIRCLE_RADIUS_EM * fontSizeSight,
+      wx,
+      wy,
+      fontSizeSight
+    };
+  }
+
+  const rgbaStringCache = new Map();
+  function formatRgbaCache(c) {
+    if (!c || !Number.isFinite(c.r)) return null;
+    const r = Math.max(0, Math.min(255, Math.round(c.r)));
+    const g = Math.max(0, Math.min(255, Math.round(c.g)));
+    const b = Math.max(0, Math.min(255, Math.round(c.b)));
+    const a = Number.isFinite(c.a) ? Math.max(0, Math.min(255, Math.round(c.a))) : 255;
+    const key = (((r & 255) << 24) | ((g & 255) << 16) | ((b & 255) << 8) | (a & 255)) >>> 0;
+    let cached = rgbaStringCache.get(key);
+    if (cached === undefined) {
+      cached = a === 255 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${(a / 255).toFixed(3)})`;
+      if (rgbaStringCache.size >= 2048) rgbaStringCache.clear();
+      rgbaStringCache.set(key, cached);
+    }
+    return cached;
   }
 
   function getMilUnitScale() {
@@ -354,10 +555,29 @@
     if (!dragK || dragK < 1e-7) {
       return (1000 * g * distMeters) / (2 * speedMps * speedMps);
     }
-    const ekd = Math.exp(dragK * distMeters) - 1;
+    const kd = Math.min(20, dragK * distMeters);
+    const ekd = Math.exp(kd) - 1;
     const t = ekd / (dragK * speedMps);
     const dropMeters = 0.5 * g * t * t;
     return (1000 * dropMeters) / distMeters;
+  }
+
+  function getActiveRefImage() {
+    return state.refImage.img || state.toneImage.img || null;
+  }
+
+  /**
+   * Construct a CW-wound quad { tl, tr, br, bl } in Y-down world coordinates.
+   */
+  function makeNormalizedQuad(p0, p1, p2, p3) {
+    const a2 =
+      (p0.x * p1.y - p1.x * p0.y) +
+      (p1.x * p2.y - p2.x * p1.y) +
+      (p2.x * p3.y - p3.x * p2.y) +
+      (p3.x * p0.y - p0.x * p3.y);
+    return a2 < 0
+      ? { tl: p0, tr: p3, br: p2, bl: p1 }
+      : { tl: p0, tr: p1, br: p2, bl: p3 };
   }
 
   function getPreviewDropMrad() {
@@ -817,8 +1037,17 @@
     }
 
     const texts = state.doc.texts;
+    const effFontMult = getTextFontMult();
     for (let i = 0; i < texts.length; i++) {
       const t = texts[i];
+      if (isSoloWtCircleText(t)) {
+        const dc = getWtTextCircleWorld(t, milScale, dropCanvas, effFontMult);
+        if (dc.cx - dc.r < docMinX) docMinX = dc.cx - dc.r;
+        if (dc.cy - dc.r < docMinY) docMinY = dc.cy - dc.r;
+        if (dc.cx + dc.r > docMaxX) docMaxX = dc.cx + dc.r;
+        if (dc.cy + dc.r > docMaxY) docMaxY = dc.cy + dc.r;
+        continue;
+      }
       const th = !!t.thousandth;
       const xf = getElementRadialTransform('text', t, milScale, dropCanvas);
       let wx = toCanvasUnit(t.x, th, milScale);
@@ -829,8 +1058,9 @@
         wy = p.y;
       }
       wy += xf.shiftY;
-      const halfW = Math.max(0.015, ((t.text || '').length || 1) * 0.008 * (t.size || 1));
-      const halfH = Math.max(0.012, 0.012 * (t.size || 1));
+      const fs = Math.max(0.05, t.size || 1) * WT_TEXT_METRICS.SIZE_SCALE * effFontMult;
+      const halfW = Math.max(fs * 0.45, ((t.text || '').length || 1) * fs * 0.28);
+      const halfH = Math.max(fs * 0.45, fs * 0.55);
       if (wx - halfW < docMinX) docMinX = wx - halfW;
       if (wy - halfH < docMinY) docMinY = wy - halfH;
       if (wx + halfW > docMaxX) docMaxX = wx + halfW;
@@ -1094,11 +1324,19 @@
 
   function getShapeBoundsCanvas(kind, item) {
     if (kind === 'text') {
+      const milScale = getActiveMilUnitScale();
+      const dropCanvas = getPreviewDropCanvas();
+      const effFontMult = getTextFontMult();
+      if (isSoloWtCircleText(item)) {
+        const dc = getWtTextCircleWorld(item, milScale, dropCanvas, effFontMult);
+        return { minX: dc.cx - dc.r, minY: dc.cy - dc.r, maxX: dc.cx + dc.r, maxY: dc.cy + dc.r };
+      }
       const pts = getShapePointsCanvas('text', item);
       const x = pts[0].x;
       const y = pts[0].y;
-      const halfW = Math.max(0.015, ((item.text || '').length || 1) * 0.008 * (item.size || 1));
-      const halfH = Math.max(0.012, 0.012 * (item.size || 1));
+      const fs = Math.max(0.05, item.size || 1) * WT_TEXT_METRICS.SIZE_SCALE * effFontMult;
+      const halfW = Math.max(fs * 0.45, ((item.text || '').length || 1) * fs * 0.28);
+      const halfH = Math.max(fs * 0.45, fs * 0.55);
       return { minX: x - halfW, minY: y - halfH, maxX: x + halfW, maxY: y + halfH };
     }
     const pts = getShapePointsCanvas(kind, item);
@@ -1243,6 +1481,7 @@
     if (Array.isArray(item.radialCenter)) out.radialCenter = [...item.radialCenter];
     if (Array.isArray(item.radialRadius)) out.radialRadius = [...item.radialRadius];
     if (Array.isArray(item.centerPos)) out.centerPos = [...item.centerPos];
+    if (item.color && typeof item.color === 'object') out.color = { ...item.color };
     return out;
   }
 
@@ -1316,7 +1555,7 @@
     const texts = new Array(srcTexts.length);
     for (let i = 0; i < srcTexts.length; i++) {
       const t = srcTexts[i];
-      texts[i] = (t.radialCenter === undefined && t.radialRadius === undefined && t.centerPos === undefined)
+      texts[i] = (t.radialCenter === undefined && t.radialRadius === undefined && t.centerPos === undefined && t.color === undefined)
         ? { ...t }
         : cloneItemArrayProps(t);
     }
@@ -1375,6 +1614,7 @@
     }
     updateUndoRedoUI();
     updateStatsUI();
+    scheduleAutosave();
   }
 
   function resetHistory() {
@@ -1388,6 +1628,7 @@
     if ($('btnUndoTrace')) $('btnUndoTrace').disabled = state.lastTraceIds.size === 0;
     updateUndoRedoUI();
     updateStatsUI();
+    scheduleAutosave();
   }
 
   function restoreSnapshot(snap) {
@@ -2158,6 +2399,141 @@
   }
 
   /**
+   * Snap smoothed interior centerline points onto unblurred higher-resolution ink using
+   * bounded local center-of-mass across the contiguous stroke cross-section.
+   */
+  function snapChainToHighResRidge(pts, hiRawLum, hiW, hiH, scaleX, scaleY, getLocalBgAtWork, cornersSet, closed = false) {
+    const n = pts.length;
+    if (n < 3 || !hiRawLum || hiW < 2 || hiH < 2) return pts;
+
+    function sampleHiLum(hx, hy) {
+      const cx = Math.max(0, Math.min(hiW - 1.001, hx - 0.5));
+      const cy = Math.max(0, Math.min(hiH - 1.001, hy - 0.5));
+      const x0 = Math.floor(cx), y0 = Math.floor(cy);
+      const x1 = Math.min(hiW - 1, x0 + 1), y1 = Math.min(hiH - 1, y0 + 1);
+      const tx = cx - x0, ty = cy - y0;
+      const r0 = y0 * hiW, r1 = y1 * hiW;
+      return (hiRawLum[r0 + x0] * (1 - tx) + hiRawLum[r0 + x1] * tx) * (1 - ty) +
+             (hiRawLum[r1 + x0] * (1 - tx) + hiRawLum[r1 + x1] * tx) * ty;
+    }
+
+    const avgScale = 0.5 * (scaleX + scaleY);
+    const workW = Math.max(1, Math.round(hiW / scaleX));
+    const workH = Math.max(1, Math.round(hiH / scaleY));
+
+    return pts.map((p, i) => {
+      if (cornersSet && cornersSet.has(i)) return p;
+      if (!closed && (i === 0 || i === n - 1)) return p;
+      if (p.halfWidthPx !== undefined && p.halfWidthPx > 3.0) return p;
+
+      const pPrev = pts[(i - 1 + n) % n];
+      const pNext = pts[(i + 1) % n];
+      const tx = (pNext.x - pPrev.x) * scaleX;
+      const ty = (pNext.y - pPrev.y) * scaleY;
+      const tLen = Math.hypot(tx, ty);
+      if (tLen < 1e-4) return p;
+      const hnx = -ty / tLen;
+      const hny = tx / tLen;
+
+      const wx = Math.max(0, Math.min(workW - 1, Math.round(p.x - 0.5)));
+      const wy = Math.max(0, Math.min(workH - 1, Math.round(p.y - 0.5)));
+      const bg = getLocalBgAtWork ? getLocalBgAtWork(wx, wy) : 245;
+
+      const hx = p.x * scaleX;
+      const hy = p.y * scaleY;
+      const darkAt = (s) => Math.max(0, bg - sampleHiLum(hx + hnx * s, hy + hny * s));
+
+      const d0 = darkAt(0);
+      const dNeg = darkAt(-0.5);
+      const dPos = darkAt(0.5);
+      const peak = Math.max(d0, dNeg, dPos);
+      if (peak < 6) return p;
+
+      const maxSearchHi = Math.min(6.0, Math.max(2.5, (p.halfWidthPx || 1.4) * avgScale * 1.45));
+      let sumSD = 0;
+      let sumD = d0;
+
+      // Walk negative and positive sides independently and stop at bright valleys to prevent neighbor pull
+      let prevD = d0;
+      for (let s = 0.5; s <= maxSearchHi; s += 0.5) {
+        const d = darkAt(-s);
+        if (d < peak * 0.28 || (s > 0.5 && d > prevD * 1.15 + 2.5)) break;
+        sumSD += -s * d;
+        sumD += d;
+        prevD = d;
+      }
+      prevD = d0;
+      for (let s = 0.5; s <= maxSearchHi; s += 0.5) {
+        const d = darkAt(s);
+        if (d < peak * 0.28 || (s > 0.5 && d > prevD * 1.15 + 2.5)) break;
+        sumSD += s * d;
+        sumD += d;
+        prevD = d;
+      }
+
+      if (sumD < 1e-3) return p;
+      const deltaHi = sumSD / sumD;
+      const maxShiftWork = Math.min(1.25, Math.max(0.65, (p.halfWidthPx || 1.2) * 0.65));
+      const shiftX = (deltaHi * hnx) / scaleX;
+      const shiftY = (deltaHi * hny) / scaleY;
+      const shiftMag = Math.hypot(shiftX, shiftY);
+      if (shiftMag < 1e-4) return p;
+      const clampFactor = shiftMag > maxShiftWork ? maxShiftWork / shiftMag : 1;
+      return { ...p, x: p.x + shiftX * clampFactor, y: p.y + shiftY * clampFactor };
+    });
+  }
+
+  /**
+   * Snap smoothed edge/contour points onto the steepest unblurred luminance gradient peak.
+   */
+  function snapChainToHighResEdge(pts, hiRawLum, hiW, hiH, scaleX, scaleY, cornersSet, closed = false) {
+    const n = pts.length;
+    if (n < 3 || !hiRawLum || hiW < 2 || hiH < 2) return pts;
+
+    function sampleHiLum(hx, hy) {
+      const cx = Math.max(0, Math.min(hiW - 1.001, hx - 0.5));
+      const cy = Math.max(0, Math.min(hiH - 1.001, hy - 0.5));
+      const x0 = Math.floor(cx), y0 = Math.floor(cy);
+      const x1 = Math.min(hiW - 1, x0 + 1), y1 = Math.min(hiH - 1, y0 + 1);
+      const tx = cx - x0, ty = cy - y0;
+      const r0 = y0 * hiW, r1 = y1 * hiW;
+      return (hiRawLum[r0 + x0] * (1 - tx) + hiRawLum[r0 + x1] * tx) * (1 - ty) +
+             (hiRawLum[r1 + x0] * (1 - tx) + hiRawLum[r1 + x1] * tx) * ty;
+    }
+
+    const stepHi = 0.75;
+    return pts.map((p, i) => {
+      if (cornersSet && cornersSet.has(i)) return p;
+      if (!closed && (i === 0 || i === n - 1)) return p;
+
+      const pPrev = pts[(i - 1 + n) % n];
+      const pNext = pts[(i + 1) % n];
+      const tx = (pNext.x - pPrev.x) * scaleX;
+      const ty = (pNext.y - pPrev.y) * scaleY;
+      const tLen = Math.hypot(tx, ty);
+      if (tLen < 1e-4) return p;
+      const hnx = -ty / tLen;
+      const hny = tx / tLen;
+
+      const hx = p.x * scaleX;
+      const hy = p.y * scaleY;
+      const gradAt = (s) => Math.abs(
+        sampleHiLum(hx + hnx * (s + 0.5), hy + hny * (s + 0.5)) -
+        sampleHiLum(hx + hnx * (s - 0.5), hy + hny * (s - 0.5))
+      );
+
+      const a = gradAt(-stepHi);
+      const b = gradAt(0);
+      const c = gradAt(stepHi);
+      const denom = a - 2 * b + c;
+      if (denom >= -0.4) return p;
+      const delta = Math.max(-0.85, Math.min(0.85, (a - c) / (2 * denom)));
+      const deltaHi = delta * stepHi;
+      return { ...p, x: p.x + (deltaHi * hnx) / scaleX, y: p.y + (deltaHi * hny) / scaleY };
+    });
+  }
+
+  /**
    * Build clean CW-wound convex miter-joined quads (with automatic beveling at acute bends,
    * short-segment inner miter clamping, and optional variable half-widths).
    */
@@ -2289,7 +2665,209 @@
         for (const sq of bev) quads.push(sq);
       }
     }
+
+    if (options.roundCaps && !closed && n >= 2) {
+      const addFanCap = (centerPt, hw, baseAngle) => {
+        const steps = 3;
+        for (let s = 0; s < steps; s++) {
+          const a0 = baseAngle + (Math.PI * s) / steps;
+          const a1 = baseAngle + (Math.PI * (s + 1)) / steps;
+          const p1 = { x: centerPt.x + Math.cos(a0) * hw, y: centerPt.y + Math.sin(a0) * hw };
+          const p2 = { x: centerPt.x + Math.cos(a1) * hw, y: centerPt.y + Math.sin(a1) * hw };
+          const fanQ = BlkParser.sanitizeQuadVertices(centerPt, p1, p2, p2);
+          for (const sq of fanQ) quads.push(sq);
+        }
+      };
+      const s0 = segNorms[0];
+      addFanCap(pts[0], getHw(0), Math.atan2(s0.ny, s0.nx));
+      const sLast = segNorms[segCount - 1];
+      addFanCap(pts[n - 1], getHw(n - 1), Math.atan2(-sLast.ny, -sLast.nx));
+    }
+
     return quads;
+  }
+
+  /**
+   * Analytically compute the surviving sub-segments when cutting segment (ax,ay)-(bx,by)
+   * with a convex capsule (x0,y0)-(x1,y1) of radius r.
+   */
+  function splitSegmentByCapsule(ax, ay, bx, by, x0, y0, x1, y1, r) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const segLen = Math.hypot(dx, dy);
+    if (segLen < 1e-7) return null;
+
+    let cutMin = Infinity;
+    let cutMax = -Infinity;
+    const includeInterval = (t0, t1) => {
+      const lo = Math.max(0, t0);
+      const hi = Math.min(1, t1);
+      if (lo <= hi) {
+        if (lo < cutMin) cutMin = lo;
+        if (hi > cutMax) cutMax = hi;
+      }
+    };
+
+    const solveCircle = (cx, cy) => {
+      const fx = ax - cx;
+      const fy = ay - cy;
+      const A = dx * dx + dy * dy;
+      const B = 2 * (fx * dx + fy * dy);
+      const C = fx * fx + fy * fy - r * r;
+      const disc = B * B - 4 * A * C;
+      if (disc < 0) return;
+      const s = Math.sqrt(disc);
+      includeInterval((-B - s) / (2 * A), (-B + s) / (2 * A));
+    };
+
+    solveCircle(x0, y0);
+    const capDx = x1 - x0;
+    const capDy = y1 - y0;
+    const capLen = Math.hypot(capDx, capDy);
+    if (capLen > 1e-9) {
+      solveCircle(x1, y1);
+      // Clip [0, 1] against oriented rectangle along (x0,y0)->(x1,y1) of half-width r
+      const ux = capDx / capLen;
+      const uy = capDy / capLen;
+      const nx = -uy;
+      const ny = ux;
+      let tLo = 0;
+      let tHi = 1;
+      const clipBound = (p0, dp, loBound, hiBound) => {
+        if (Math.abs(dp) < 1e-12) {
+          return p0 >= loBound && p0 <= hiBound;
+        }
+        const a = (loBound - p0) / dp;
+        const b = (hiBound - p0) / dp;
+        tLo = Math.max(tLo, Math.min(a, b));
+        tHi = Math.min(tHi, Math.max(a, b));
+        return tLo <= tHi;
+      };
+      const fx = ax - x0;
+      const fy = ay - y0;
+      const u0 = fx * ux + fy * uy;
+      const du = dx * ux + dy * uy;
+      const v0 = fx * nx + fy * ny;
+      const dv = dx * nx + dy * ny;
+      if (clipBound(u0, du, 0, capLen) && clipBound(v0, dv, -r, r)) {
+        includeInterval(tLo, tHi);
+      }
+    }
+
+    if (cutMin > cutMax) return null; // Not intersected
+    const minKeepT = Math.min(0.49, 1e-4 / segLen);
+    const out = [];
+    if (cutMin > minKeepT) {
+      out.push({ x1: ax, y1: ay, x2: ax + dx * cutMin, y2: ay + dy * cutMin });
+    }
+    if (1 - cutMax > minKeepT) {
+      out.push({ x1: ax + dx * cutMax, y1: ay + dy * cutMax, x2: bx, y2: by });
+    }
+    return out;
+  }
+
+  /**
+   * Build a convex polygon approximating a circle or swept capsule in CCW Y-down order.
+   */
+  function buildCapsulePolygon(x0, y0, x1, y1, r, arcSegs = 10) {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy);
+    const pts = [];
+    if (len <= r * 0.08) {
+      for (let i = 0; i < arcSegs; i++) {
+        const a = (i * 2 * Math.PI) / arcSegs;
+        pts.push({ x: x0 + Math.cos(a) * r, y: y0 + Math.sin(a) * r });
+      }
+      return pts;
+    }
+    const baseAng = Math.atan2(dy, dx);
+    const halfSegs = Math.max(4, Math.round(arcSegs * 0.5));
+    for (let i = 0; i <= halfSegs; i++) {
+      const a = baseAng - Math.PI * 0.5 + (Math.PI * i) / halfSegs;
+      pts.push({ x: x1 + Math.cos(a) * r, y: y1 + Math.sin(a) * r });
+    }
+    for (let i = 0; i <= halfSegs; i++) {
+      const a = baseAng + Math.PI * 0.5 + (Math.PI * i) / halfSegs;
+      pts.push({ x: x0 + Math.cos(a) * r, y: y0 + Math.sin(a) * r });
+    }
+    return pts;
+  }
+
+  function clipConvexPolyHalfPlane(poly, ax, ay, bx, by, keepSign) {
+    if (!poly || poly.length < 3) return [];
+    const ex = bx - ax;
+    const ey = by - ay;
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const cur = poly[i];
+      const nxt = poly[(i + 1) % poly.length];
+      const dCur = (ex * (cur.y - ay) - ey * (cur.x - ax)) * keepSign;
+      const dNxt = (ex * (nxt.y - ay) - ey * (nxt.x - ax)) * keepSign;
+      const inCur = dCur >= -1e-10;
+      const inNxt = dNxt >= -1e-10;
+      if (inCur) {
+        out.push(cur);
+        if (!inNxt) {
+          const t = dCur / (dCur - dNxt || 1e-12);
+          out.push({ x: cur.x + (nxt.x - cur.x) * t, y: cur.y + (nxt.y - cur.y) * t });
+        }
+      } else if (inNxt) {
+        const t = dCur / (dCur - dNxt || 1e-12);
+        out.push({ x: cur.x + (nxt.x - cur.x) * t, y: cur.y + (nxt.y - cur.y) * t });
+      }
+    }
+    const clean = [];
+    for (let i = 0; i < out.length; i++) {
+      const p = out[i];
+      if (!clean.length || Math.hypot(p.x - clean[clean.length - 1].x, p.y - clean[clean.length - 1].y) > 1e-7) {
+        clean.push(p);
+      }
+    }
+    if (clean.length >= 2 && Math.hypot(clean[0].x - clean[clean.length - 1].x, clean[0].y - clean[clean.length - 1].y) <= 1e-7) {
+      clean.pop();
+    }
+    return clean.length >= 3 ? clean : [];
+  }
+
+  /**
+   * Subtract a convex eraser polygon from a quad, returning valid CW-wound War Thunder quads.
+   */
+  function subtractConvexFromQuad(quadPts, clipPoly) {
+    if (!quadPts || quadPts.length < 4 || !clipPoly || clipPoly.length < 3) return [];
+    const clipArea = polySignedArea(clipPoly);
+    const clipSign = clipArea >= 0 ? 1 : -1;
+    let rem = quadPts.map((p) => ({ x: p.x, y: p.y }));
+    const pieces = [];
+
+    for (let i = 0; i < clipPoly.length; i++) {
+      if (rem.length < 3) break;
+      const a = clipPoly[i];
+      const b = clipPoly[(i + 1) % clipPoly.length];
+      const outside = clipConvexPolyHalfPlane(rem, a.x, a.y, b.x, b.y, -clipSign);
+      if (outside.length >= 3 && Math.abs(polySignedArea(outside)) > 1e-10) {
+        pieces.push(outside);
+      }
+      rem = clipConvexPolyHalfPlane(rem, a.x, a.y, b.x, b.y, clipSign);
+    }
+
+    const outQuads = [];
+    for (const poly of pieces) {
+      if (poly.length === 3) {
+        const safe = BlkParser.sanitizeQuadVertices(poly[0], poly[1], poly[2], poly[2]);
+        for (const sq of safe) outQuads.push(sq);
+      } else if (poly.length === 4) {
+        const safe = BlkParser.sanitizeQuadVertices(poly[0], poly[1], poly[2], poly[3]);
+        for (const sq of safe) outQuads.push(sq);
+      } else {
+        const qs = triangulatePolygonToQuads(poly);
+        for (const q of qs) {
+          const safe = BlkParser.sanitizeQuadVertices(q[0], q[1], q[2], q[3]);
+          for (const sq of safe) outQuads.push(sq);
+        }
+      }
+    }
+    return outQuads;
   }
 
   // =========================================================================
@@ -2480,7 +3058,10 @@
       });
     }
 
-    const quads = buildMiterRibbonQuads(pts, halfWidths, { closed: !!options.closed });
+    const quads = buildMiterRibbonQuads(pts, halfWidths, {
+      closed: !!options.closed,
+      roundCaps: !!options.roundCaps
+    });
     for (const q of quads) {
       addQuadSymmetric(q.tl, q.tr, q.br, q.bl, layer);
     }
@@ -2608,6 +3189,13 @@
         const a = (i * Math.PI) / n - Math.PI / 2;
         pts.push(rot(Math.cos(a) * r, Math.sin(a) * r));
       }
+    } else if (type === 'sparkle') {
+      const ir = Math.max(0.1, Math.min(0.65, innerRatio * 0.65));
+      for (let i = 0; i < 8; i++) {
+        const r = i % 2 === 0 ? radius : radius * ir;
+        const a = (i * Math.PI) / 4 - Math.PI / 2;
+        pts.push(rot(Math.cos(a) * r, Math.sin(a) * r));
+      }
     } else if (type === 'ngon') {
       for (let i = 0; i < n; i++) {
         const a = (i * 2 * Math.PI) / n - Math.PI / 2;
@@ -2623,6 +3211,25 @@
         rot(w, arm), rot(-w, arm),
         rot(-w, w), rot(-arm, w),
         rot(-arm, -w), rot(-w, -w)
+      );
+    } else if (type === 'heart') {
+      const segs = 40;
+      const s = radius / 16;
+      for (let i = 0; i < segs; i++) {
+        const t = (i * 2 * Math.PI) / segs;
+        const hx = 16 * Math.pow(Math.sin(t), 3) * s;
+        const hy = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) * s;
+        pts.push(rot(hx, hy));
+      }
+    } else if (type === 'checkmark') {
+      const t = radius * Math.max(0.12, innerRatio * 0.42);
+      pts.push(
+        rot(-radius * 0.8, radius * 0.05),
+        rot(-radius * 0.25, radius * 0.55),
+        rot(radius * 0.85, -radius * 0.6),
+        rot(radius * 0.85 - t * 0.7, -radius * 0.6 - t * 0.7),
+        rot(-radius * 0.25, radius * 0.55 - t * 1.45),
+        rot(-radius * 0.8 + t * 0.65, radius * 0.05 - t * 0.75)
       );
     }
     return pts;
@@ -2689,9 +3296,17 @@
 
     let bestKind = -1;
     let bestIdx = -1;
+    const filter = state.options.selectFilter || 'all';
+    const effFontMult = getTextFontMult();
 
     const testCandidate = (ref) => {
       const kindCode = (ref / 16777216) | 0;
+      if (filter !== 'all') {
+        if (filter === 'quad' && kindCode !== 0) return;
+        if (filter === 'line' && kindCode !== 1) return;
+        if (filter === 'circle' && kindCode !== 2) return;
+        if (filter === 'text' && kindCode !== 3) return;
+      }
       const idx = ref - kindCode * 16777216;
       if (kindCode < bestKind || (kindCode === bestKind && idx <= bestIdx)) return;
 
@@ -2745,10 +3360,18 @@
       } else if (kindCode === 3) {
         const item = texts[idx];
         if (item.layer === 'base' ? !allowBase : !allowDraw) return;
-        const b = getShapeBoundsCanvas('text', item);
-        if (wx >= b.minX && wx <= b.maxX && wy >= b.minY && wy <= b.maxY) {
-          bestKind = 3;
-          bestIdx = idx;
+        if (isSoloWtCircleText(item)) {
+          const dc = getWtTextCircleWorld(item, milScale, dropCanvas, effFontMult);
+          if (Math.hypot(wx - dc.cx, wy - dc.cy) <= dc.r + tol * 0.35) {
+            bestKind = 3;
+            bestIdx = idx;
+          }
+        } else {
+          const b = getShapeBoundsCanvas('text', item);
+          if (wx >= b.minX && wx <= b.maxX && wy >= b.minY && wy <= b.maxY) {
+            bestKind = 3;
+            bestIdx = idx;
+          }
         }
       }
     };
@@ -2778,14 +3401,16 @@
 
   function getRefImageHandleAtScreen(sx, sy) {
     const r = state.refImage;
-    if (!r.img || !r.visible || !r.editOnCanvas) return null;
-    const center = worldToScreen(r.x, r.y);
-    const aspect = r.img.width / (r.img.height || 1);
+    const baseImg = getActiveRefImage();
+    if (!baseImg || !r.visible || !r.editOnCanvas) return null;
+    const st = screenToStage(sx, sy);
+    const center = worldToStage(r.x, r.y);
+    const aspect = baseImg.width / (baseImg.height || 1);
     const hPx = r.scale * state.cam.scale;
     const wPx = hPx * aspect;
     const rad = (r.rotation * Math.PI) / 180;
     const cos = Math.cos(-rad), sin = Math.sin(-rad);
-    const dx = sx - center.x, dy = sy - center.y;
+    const dx = st.x - center.x, dy = st.y - center.y;
     const lx = dx * cos - dy * sin;
     const ly = dx * sin + dy * cos;
 
@@ -2807,8 +3432,9 @@
 
   function refNormToWorld(u, v) {
     const r = state.refImage;
-    if (!r.img) return { x: 0, y: 0 };
-    const aspect = r.img.width / (r.img.height || 1);
+    const baseImg = getActiveRefImage();
+    if (!baseImg) return { x: 0, y: 0 };
+    const aspect = baseImg.width / (baseImg.height || 1);
     const worldH = r.scale;
     const worldW = worldH * aspect;
     const lx = (u - 0.5) * worldW;
@@ -2820,8 +3446,9 @@
 
   function worldToRefNorm(wx, wy) {
     const r = state.refImage;
-    if (!r.img) return { u: 0.5, v: 0.5 };
-    const aspect = r.img.width / (r.img.height || 1);
+    const baseImg = getActiveRefImage();
+    if (!baseImg) return { u: 0.5, v: 0.5 };
+    const aspect = baseImg.width / (baseImg.height || 1);
     const worldH = r.scale;
     const worldW = worldH * aspect;
     const dx = wx - r.x, dy = wy - r.y;
@@ -2834,9 +3461,11 @@
 
   function getTraceCropHandleAtScreen(sx, sy) {
     const r = state.refImage;
+    const baseImg = getActiveRefImage();
     const crop = state.traceCrop;
-    if (!r.img || !r.visible || !crop.editing) return null;
+    if (!baseImg || !r.visible || !crop.editing) return null;
 
+    const st = screenToStage(sx, sy);
     const corners = [
       { key: 'nw', u: crop.x0, v: crop.y0 },
       { key: 'ne', u: crop.x1, v: crop.y0 },
@@ -2844,8 +3473,9 @@
       { key: 'sw', u: crop.x0, v: crop.y1 }
     ];
     for (const c of corners) {
-      const sp = worldToScreen(refNormToWorld(c.u, c.v).x, refNormToWorld(c.u, c.v).y);
-      if (Math.hypot(sx - sp.x, sy - sp.y) <= 11) {
+      const wPt = refNormToWorld(c.u, c.v);
+      const sp = worldToStage(wPt.x, wPt.y);
+      if (Math.hypot(st.x - sp.x, st.y - sp.y) <= 11) {
         return { type: 'trace-crop-corner', key: c.key };
       }
     }
@@ -2864,22 +3494,23 @@
   function getHandleAtScreenPos(sx, sy) {
     if (state.selection.size === 0 || !hasUnlockedSelection()) return null;
 
+    const st = screenToStage(sx, sy);
     const selected = getCachedSelectedEntries();
     if (selected.length === 1) {
       const { kind, item } = selected[0];
       if (!isLayerLocked(item.layer)) {
         if (kind === 'line') {
           const pts = getShapePointsCanvas('line', item);
-          const p1 = worldToScreen(pts[0].x, pts[0].y);
-          const p2 = worldToScreen(pts[1].x, pts[1].y);
-          if (Math.hypot(sx - p1.x, sy - p1.y) <= 9) return { type: 'vertex', kind: 'line', item, key: 'p1' };
-          if (Math.hypot(sx - p2.x, sy - p2.y) <= 9) return { type: 'vertex', kind: 'line', item, key: 'p2' };
+          const p1 = worldToStage(pts[0].x, pts[0].y);
+          const p2 = worldToStage(pts[1].x, pts[1].y);
+          if (Math.hypot(st.x - p1.x, st.y - p1.y) <= 9) return { type: 'vertex', kind: 'line', item, key: 'p1' };
+          if (Math.hypot(st.x - p2.x, st.y - p2.y) <= 9) return { type: 'vertex', kind: 'line', item, key: 'p2' };
         } else if (kind === 'quad') {
           const pts = getShapePointsCanvas('quad', item);
           const keys = ['tl', 'tr', 'br', 'bl'];
           for (let i = 0; i < 4; i++) {
-            const p = worldToScreen(pts[i].x, pts[i].y);
-            if (Math.hypot(sx - p.x, sy - p.y) <= 8) return { type: 'vertex', kind: 'quad', item, key: keys[i] };
+            const p = worldToStage(pts[i].x, pts[i].y);
+            if (Math.hypot(st.x - p.x, st.y - p.y) <= 8) return { type: 'vertex', kind: 'quad', item, key: keys[i] };
           }
         }
       }
@@ -2887,11 +3518,11 @@
 
     const bounds = getCachedSelectionBounds();
     if (!bounds) return null;
-    const tl = worldToScreen(bounds.minX, bounds.minY);
-    const br = worldToScreen(bounds.maxX, bounds.maxY);
+    const tl = worldToStage(bounds.minX, bounds.minY);
+    const br = worldToStage(bounds.maxX, bounds.maxY);
     const rotPos = { x: (tl.x + br.x) / 2, y: tl.y - 24 };
 
-    if (Math.hypot(sx - rotPos.x, sy - rotPos.y) <= 9) {
+    if (Math.hypot(st.x - rotPos.x, st.y - rotPos.y) <= 9) {
       return { type: 'rotate', bounds };
     }
 
@@ -2902,7 +3533,7 @@
       { id: 'sw', x: tl.x, y: br.y }
     ];
     for (const c of corners) {
-      if (Math.hypot(sx - c.x, sy - c.y) <= 8) {
+      if (Math.hypot(st.x - c.x, st.y - c.y) <= 8) {
         return { type: 'scale', corner: c.id, bounds };
       }
     }
@@ -3166,6 +3797,152 @@
     pushHistory();
     updateSelectionUI();
     requestRender();
+  }
+
+  function transferSelectedAcrossAxis(axis) {
+    const entries = getSelectedEntries().filter(({ item }) => !isLayerLocked(item.layer));
+    const bounds = getEntriesBoundsCanvas(entries);
+    if (!entries.length || !bounds) return;
+    const dx = axis === 'x' ? -2 * bounds.cx : 0;
+    const dy = axis === 'y' ? -2 * bounds.cy : 0;
+    translateEntries(entries, dx, dy);
+    pushHistory();
+    updateSelectionUI();
+    requestRender();
+    showToast(`Transferred ${entries.length} item(s) across ${axis.toUpperCase()}=0`);
+  }
+
+  function reorderSelectedTexts(direction) {
+    const sel = state.selection;
+    if (sel.size === 0 || state.doc.texts.length < 2) return;
+    const arr = state.doc.texts;
+    const isMovableSel = (t) => sel.has(t.id) && !isLayerLocked(t.layer);
+    const anyMovable = arr.some(isMovableSel);
+    if (!anyMovable) {
+      showToast('No unlocked texts selected', 'warn');
+      return;
+    }
+
+    if (direction === 'front') {
+      const rest = arr.filter((t) => !isMovableSel(t));
+      const picked = arr.filter(isMovableSel);
+      state.doc.texts = rest.concat(picked);
+    } else if (direction === 'back') {
+      const picked = arr.filter(isMovableSel);
+      const rest = arr.filter((t) => !isMovableSel(t));
+      state.doc.texts = picked.concat(rest);
+    } else if (direction === 'forward') {
+      for (let i = arr.length - 2; i >= 0; i--) {
+        if (isMovableSel(arr[i]) && !isMovableSel(arr[i + 1])) {
+          const tmp = arr[i];
+          arr[i] = arr[i + 1];
+          arr[i + 1] = tmp;
+        }
+      }
+    } else if (direction === 'backward') {
+      for (let i = 1; i < arr.length; i++) {
+        if (isMovableSel(arr[i]) && !isMovableSel(arr[i - 1])) {
+          const tmp = arr[i];
+          arr[i] = arr[i - 1];
+          arr[i - 1] = tmp;
+        }
+      }
+    }
+    pushHistory();
+    requestRender();
+  }
+
+  function generateSplitAxis(axis) {
+    if (isLayerLocked('base')) {
+      showToast('Base layer is locked', 'warn');
+      return;
+    }
+    const visBase = isLayerVisible('base');
+    const visDraw = isLayerVisible('draw');
+    const band = 0.008;
+    const margin = 0.015;
+    let gapMin = Infinity;
+    let gapMax = -Infinity;
+
+    const considerPoint = (x, y) => {
+      const perp = axis === 'h' ? y : x;
+      const along = axis === 'h' ? x : y;
+      if (Math.abs(perp) <= band) {
+        if (along < gapMin) gapMin = along;
+        if (along > gapMax) gapMax = along;
+      }
+    };
+    const considerSeg = (x1, y1, x2, y2) => {
+      considerPoint(x1, y1);
+      considerPoint(x2, y2);
+      if (axis === 'h') {
+        if ((y1 <= 0 && y2 >= 0) || (y2 <= 0 && y1 >= 0)) {
+          const t = Math.abs(y2 - y1) < 1e-9 ? 0.5 : (0 - y1) / (y2 - y1);
+          const ix = x1 + (x2 - x1) * t;
+          if (ix < gapMin) gapMin = ix;
+          if (ix > gapMax) gapMax = ix;
+        }
+      } else {
+        if ((x1 <= 0 && x2 >= 0) || (x2 <= 0 && x1 >= 0)) {
+          const t = Math.abs(x2 - x1) < 1e-9 ? 0.5 : (0 - x1) / (x2 - x1);
+          const iy = y1 + (y2 - y1) * t;
+          if (iy < gapMin) gapMin = iy;
+          if (iy > gapMax) gapMax = iy;
+        }
+      }
+    };
+
+    for (const l of state.doc.lines) {
+      if (l.layer === 'base' ? !visBase : !visDraw) continue;
+      const pts = getShapePointsCanvas('line', l);
+      considerSeg(pts[0].x, pts[0].y, pts[1].x, pts[1].y);
+    }
+    for (const q of state.doc.quads) {
+      if (q.layer === 'base' ? !visBase : !visDraw) continue;
+      const pts = getShapePointsCanvas('quad', q);
+      for (let i = 0; i < 4; i++) {
+        const a = pts[i], b = pts[(i + 1) % 4];
+        considerSeg(a.x, a.y, b.x, b.y);
+      }
+    }
+    for (const c of state.doc.circles) {
+      if (c.layer === 'base' ? !visBase : !visDraw) continue;
+      const b = getShapeBoundsCanvas('circle', c);
+      if ((axis === 'h' && b.minY <= band && b.maxY >= -band) || (axis === 'v' && b.minX <= band && b.maxX >= -band)) {
+        const lo = axis === 'h' ? b.minX : b.minY;
+        const hi = axis === 'h' ? b.maxX : b.maxY;
+        if (lo < gapMin) gapMin = lo;
+        if (hi > gapMax) gapMax = hi;
+      }
+    }
+
+    const extent = axis === 'h' ? 0.8889 : 0.5;
+    const th = state.options.defaultThousandth;
+    const addSeg = (a, b) => {
+      if (b - a < 1e-4) return;
+      state.doc.lines.push({
+        id: BlkParser.nextId('line'),
+        layer: 'base',
+        x1: fromCanvasUnit(axis === 'h' ? a : 0, th),
+        y1: fromCanvasUnit(axis === 'h' ? 0 : a, th),
+        x2: fromCanvasUnit(axis === 'h' ? b : 0, th),
+        y2: fromCanvasUnit(axis === 'h' ? 0 : b, th),
+        move: false,
+        thousandth: th
+      });
+    };
+
+    if (!Number.isFinite(gapMin) || !Number.isFinite(gapMax)) {
+      addSeg(-extent, extent);
+    } else {
+      const leftEnd = Math.min(0, gapMin - margin);
+      const rightStart = Math.max(0, gapMax + margin);
+      addSeg(-extent, leftEnd);
+      addSeg(rightStart, extent);
+    }
+    pushHistory();
+    requestRender();
+    showToast(`Generated split ${axis === 'h' ? 'horizontal' : 'vertical'} crosshair axis on Base layer`);
   }
 
   /**
@@ -3811,159 +4588,7 @@
   }
 
   function eraseAtPoint(wx, wy) {
-    const r = state.options.eraserRadius / state.cam.scale;
-    const rSq = r * r;
-    const minBoxX = wx - r, maxBoxX = wx + r;
-    const minBoxY = wy - r, maxBoxY = wy + r;
-    const visBase = state.layers.base.visible !== false && !state.layers.base.locked;
-    const visDraw = state.layers.draw.visible !== false && !state.layers.draw.locked;
-    let changed = false;
-
-    // 1. In-place AABB-culled Line Eraser (zero allocations for static shapes, radial-aware when rotated)
-    const milScale = getActiveMilUnitScale();
-    const dropCanvas = getPreviewDropCanvas();
-    const lines = state.doc.lines;
-    let wLine = 0;
-    for (let i = 0, len = lines.length; i < len; i++) {
-      const l = lines[i];
-      const editable = l.layer === 'base' ? visBase : visDraw;
-      if (!editable) {
-        lines[wLine++] = l;
-        continue;
-      }
-      const scale = l.thousandth ? milScale : 1;
-      let x1 = l.x1 * scale, y1 = l.y1 * scale;
-      let x2 = l.x2 * scale, y2 = l.y2 * scale;
-      if ((Number.isFinite(l.radialAngle) && Math.abs(l.radialAngle) > 1e-6) || (l.moveRadial && dropCanvas !== 0)) {
-        const xf = getElementRadialTransform('line', l, milScale, dropCanvas);
-        const p1 = rotatePointCCW(x1, y1, xf.rcx, xf.rcy, xf.totalRad);
-        const p2 = rotatePointCCW(x2, y2, xf.rcx, xf.rcy, xf.totalRad);
-        x1 = p1.x; y1 = p1.y; x2 = p2.x; y2 = p2.y;
-      }
-
-      // Fast AABB rejection
-      const lMinX = x1 < x2 ? x1 : x2;
-      if (maxBoxX < lMinX) { lines[wLine++] = l; continue; }
-      const lMaxX = x1 > x2 ? x1 : x2;
-      if (minBoxX > lMaxX) { lines[wLine++] = l; continue; }
-      const lMinY = y1 < y2 ? y1 : y2;
-      if (maxBoxY < lMinY) { lines[wLine++] = l; continue; }
-      const lMaxY = y1 > y2 ? y1 : y2;
-      if (minBoxY > lMaxY) { lines[wLine++] = l; continue; }
-
-      if (distToSegmentSq(wx, wy, x1, y1, x2, y2) <= rSq) {
-        if (state.selection.size > 0) state.selection.delete(l.id);
-        changed = true;
-      } else {
-        lines[wLine++] = l;
-      }
-    }
-    if (wLine !== lines.length) lines.length = wLine;
-
-    // 2. In-place AABB-culled Quad Eraser
-    const quads = state.doc.quads;
-    let wQuad = 0;
-    for (let i = 0, len = quads.length; i < len; i++) {
-      const q = quads[i];
-      const editable = q.layer === 'base' ? visBase : visDraw;
-      if (!editable) {
-        quads[wQuad++] = q;
-        continue;
-      }
-      const scale = q.thousandth ? milScale : 1;
-      let x0 = q.tl.x * scale, y0 = q.tl.y * scale;
-      let x1 = q.tr.x * scale, y1 = q.tr.y * scale;
-      let x2 = q.br.x * scale, y2 = q.br.y * scale;
-      let x3 = q.bl.x * scale, y3 = q.bl.y * scale;
-      if ((Number.isFinite(q.radialAngle) && Math.abs(q.radialAngle) > 1e-6) || (q.moveRadial && dropCanvas !== 0)) {
-        const xf = getElementRadialTransform('quad', q, milScale, dropCanvas);
-        const p0 = rotatePointCCW(x0, y0, xf.rcx, xf.rcy, xf.totalRad);
-        const p1 = rotatePointCCW(x1, y1, xf.rcx, xf.rcy, xf.totalRad);
-        const p2 = rotatePointCCW(x2, y2, xf.rcx, xf.rcy, xf.totalRad);
-        const p3 = rotatePointCCW(x3, y3, xf.rcx, xf.rcy, xf.totalRad);
-        x0 = p0.x; y0 = p0.y; x1 = p1.x; y1 = p1.y;
-        x2 = p2.x; y2 = p2.y; x3 = p3.x; y3 = p3.y;
-      }
-
-      const qMinX = Math.min(x0, x1, x2, x3);
-      if (maxBoxX < qMinX) { quads[wQuad++] = q; continue; }
-      const qMaxX = Math.max(x0, x1, x2, x3);
-      if (minBoxX > qMaxX) { quads[wQuad++] = q; continue; }
-      const qMinY = Math.min(y0, y1, y2, y3);
-      if (maxBoxY < qMinY) { quads[wQuad++] = q; continue; }
-      const qMaxY = Math.max(y0, y1, y2, y3);
-      if (minBoxY > qMaxY) { quads[wQuad++] = q; continue; }
-
-      let hit =
-        distToSegmentSq(wx, wy, x0, y0, x1, y1) <= rSq ||
-        distToSegmentSq(wx, wy, x1, y1, x2, y2) <= rSq ||
-        distToSegmentSq(wx, wy, x2, y2, x3, y3) <= rSq ||
-        distToSegmentSq(wx, wy, x3, y3, x0, y0) <= rSq;
-
-      if (!hit) {
-        // Inline ray-cast point-in-quad without allocating array
-        let inside = false;
-        if ((y0 > wy) !== (y3 > wy) && wx < ((x3 - x0) * (wy - y0)) / (y3 - y0 + 1e-12) + x0) inside = !inside;
-        if ((y1 > wy) !== (y0 > wy) && wx < ((x0 - x1) * (wy - y1)) / (y0 - y1 + 1e-12) + x1) inside = !inside;
-        if ((y2 > wy) !== (y1 > wy) && wx < ((x1 - x2) * (wy - y2)) / (y1 - y2 + 1e-12) + x2) inside = !inside;
-        if ((y3 > wy) !== (y2 > wy) && wx < ((x2 - x3) * (wy - y3)) / (y2 - y3 + 1e-12) + x3) inside = !inside;
-        hit = inside;
-      }
-
-      if (hit) {
-        if (state.selection.size > 0) state.selection.delete(q.id);
-        changed = true;
-      } else {
-        quads[wQuad++] = q;
-      }
-    }
-    if (wQuad !== quads.length) quads.length = wQuad;
-
-    // 3. In-place Circle Eraser
-    const circles = state.doc.circles;
-    if (circles.length > 0) {
-      let wCirc = 0;
-      for (let i = 0; i < circles.length; i++) {
-        const c = circles[i];
-        const editable = c.layer === 'base' ? visBase : visDraw;
-        if (!editable) { circles[wCirc++] = c; continue; }
-        const pts = getShapePointsCanvas('circle', c);
-        const cc = pts[2];
-        const rad = Math.abs(pts[1].x - pts[0].x) * 0.5;
-        const d = Math.abs(Math.hypot(wx - cc.x, wy - cc.y) - rad);
-        if (d <= r) {
-          if (state.selection.size > 0) state.selection.delete(c.id);
-          changed = true;
-        } else {
-          circles[wCirc++] = c;
-        }
-      }
-      if (wCirc !== circles.length) circles.length = wCirc;
-    }
-
-    // 4. In-place Text Eraser
-    const texts = state.doc.texts;
-    if (texts.length > 0) {
-      let wTxt = 0;
-      for (let i = 0; i < texts.length; i++) {
-        const t = texts[i];
-        const editable = t.layer === 'base' ? visBase : visDraw;
-        if (!editable) { texts[wTxt++] = t; continue; }
-        const b = getShapeBoundsCanvas('text', t);
-        if (wx >= b.minX - r && wx <= b.maxX + r && wy >= b.minY - r && wy <= b.maxY + r) {
-          if (state.selection.size > 0) state.selection.delete(t.id);
-          changed = true;
-        } else {
-          texts[wTxt++] = t;
-        }
-      }
-      if (wTxt !== texts.length) texts.length = wTxt;
-    }
-
-    if (changed) {
-      if (state.drag) state.drag.erasedSomething = true;
-      requestRender();
-    }
+    eraseAlongSweep(wx, wy, wx, wy);
   }
 
   function captureDragOriginals(entries) {
@@ -4061,10 +4686,6 @@
   }
 
   function eraseAlongSweep(x0, y0, x1, y1) {
-    if (x0 === x1 && y0 === y1) {
-      eraseAtPoint(x1, y1);
-      return;
-    }
     const r = state.options.eraserRadius / state.cam.scale;
     const rSq = r * r;
     const minBoxX = (x0 < x1 ? x0 : x1) - r;
@@ -4075,101 +4696,150 @@
     const visDraw = state.layers.draw.visible !== false && !state.layers.draw.locked;
     if (!visBase && !visDraw) return;
 
+    const splitMode = state.options.eraserMode === 'split';
+    const filter = state.options.eraserFilter || 'all';
+    const allowLines = filter === 'all' || filter === 'line';
+    const allowQuads = filter === 'all' || filter === 'quad';
+    const allowCircles = filter === 'all' || filter === 'circle';
+    const allowTexts = filter === 'all' || filter === 'text';
+
     let changed = false;
     const milScale = getActiveMilUnitScale();
     const dropCanvas = getPreviewDropCanvas();
+    const effFontMult = getTextFontMult();
 
-    // 1. Single-pass capsule line eraser
-    const lines = state.doc.lines;
-    let wLine = 0;
-    for (let i = 0, len = lines.length; i < len; i++) {
-      const l = lines[i];
-      if (l.layer === 'base' ? !visBase : !visDraw) {
-        lines[wLine++] = l;
-        continue;
-      }
-      const scale = l.thousandth ? milScale : 1;
-      let ax = l.x1 * scale, ay = l.y1 * scale;
-      let bx = l.x2 * scale, by = l.y2 * scale;
-      if ((Number.isFinite(l.radialAngle) && Math.abs(l.radialAngle) > 1e-6) || (l.moveRadial && dropCanvas !== 0)) {
-        const xf = getElementRadialTransform('line', l, milScale, dropCanvas);
-        const p1 = rotatePointCCW(ax, ay, xf.rcx, xf.rcy, xf.totalRad);
-        const p2 = rotatePointCCW(bx, by, xf.rcx, xf.rcy, xf.totalRad);
-        ax = p1.x; ay = p1.y; bx = p2.x; by = p2.y;
-      }
+    // 1. Single-pass capsule line eraser (with analytical split when eraserMode === 'split')
+    if (allowLines) {
+      const lines = state.doc.lines;
+      const newLines = [];
+      let wLine = 0;
+      for (let i = 0, len = lines.length; i < len; i++) {
+        const l = lines[i];
+        if (l.layer === 'base' ? !visBase : !visDraw) {
+          lines[wLine++] = l;
+          continue;
+        }
+        const scale = l.thousandth ? milScale : 1;
+        let ax = l.x1 * scale, ay = l.y1 * scale;
+        let bx = l.x2 * scale, by = l.y2 * scale;
+        const isRadial = (Number.isFinite(l.radialAngle) && Math.abs(l.radialAngle) > 1e-6) || (l.moveRadial && dropCanvas !== 0);
+        if (isRadial) {
+          const xf = getElementRadialTransform('line', l, milScale, dropCanvas);
+          const p1 = rotatePointCCW(ax, ay, xf.rcx, xf.rcy, xf.totalRad);
+          const p2 = rotatePointCCW(bx, by, xf.rcx, xf.rcy, xf.totalRad);
+          ax = p1.x; ay = p1.y; bx = p2.x; by = p2.y;
+        }
 
-      if (maxBoxX < (ax < bx ? ax : bx) || minBoxX > (ax > bx ? ax : bx) ||
-          maxBoxY < (ay < by ? ay : by) || minBoxY > (ay > by ? ay : by)) {
-        lines[wLine++] = l;
-        continue;
-      }
+        if (maxBoxX < (ax < bx ? ax : bx) || minBoxX > (ax > bx ? ax : bx) ||
+            maxBoxY < (ay < by ? ay : by) || minBoxY > (ay > by ? ay : by)) {
+          lines[wLine++] = l;
+          continue;
+        }
 
-      if (distSegmentToSegmentSq(x0, y0, x1, y1, ax, ay, bx, by) <= rSq) {
-        if (state.selection.size > 0) state.selection.delete(l.id);
-        changed = true;
-      } else {
-        lines[wLine++] = l;
+        if (distSegmentToSegmentSq(x0, y0, x1, y1, ax, ay, bx, by) <= rSq) {
+          if (state.selection.size > 0) state.selection.delete(l.id);
+          changed = true;
+          if (splitMode && !isRadial) {
+            const parts = splitSegmentByCapsule(ax, ay, bx, by, x0, y0, x1, y1, r);
+            if (parts) {
+              for (const part of parts) {
+                const cloned = cloneItemArrayProps(l);
+                cloned.id = BlkParser.nextId('line');
+                cloned.x1 = fromCanvasUnit(part.x1, !!l.thousandth, milScale);
+                cloned.y1 = fromCanvasUnit(part.y1, !!l.thousandth, milScale);
+                cloned.x2 = fromCanvasUnit(part.x2, !!l.thousandth, milScale);
+                cloned.y2 = fromCanvasUnit(part.y2, !!l.thousandth, milScale);
+                newLines.push(cloned);
+              }
+            }
+          }
+        } else {
+          lines[wLine++] = l;
+        }
       }
+      if (wLine !== lines.length) lines.length = wLine;
+      for (let i = 0; i < newLines.length; i++) lines.push(newLines[i]);
     }
-    if (wLine !== lines.length) lines.length = wLine;
 
-    // 2. Single-pass capsule quad eraser
-    const quads = state.doc.quads;
-    let wQuad = 0;
-    for (let i = 0, len = quads.length; i < len; i++) {
-      const q = quads[i];
-      if (q.layer === 'base' ? !visBase : !visDraw) {
-        quads[wQuad++] = q;
-        continue;
-      }
-      const scale = q.thousandth ? milScale : 1;
-      let qx0 = q.tl.x * scale, qy0 = q.tl.y * scale;
-      let qx1 = q.tr.x * scale, qy1 = q.tr.y * scale;
-      let qx2 = q.br.x * scale, qy2 = q.br.y * scale;
-      let qx3 = q.bl.x * scale, qy3 = q.bl.y * scale;
-      if ((Number.isFinite(q.radialAngle) && Math.abs(q.radialAngle) > 1e-6) || (q.moveRadial && dropCanvas !== 0)) {
-        const xf = getElementRadialTransform('quad', q, milScale, dropCanvas);
-        const p0 = rotatePointCCW(qx0, qy0, xf.rcx, xf.rcy, xf.totalRad);
-        const p1 = rotatePointCCW(qx1, qy1, xf.rcx, xf.rcy, xf.totalRad);
-        const p2 = rotatePointCCW(qx2, qy2, xf.rcx, xf.rcy, xf.totalRad);
-        const p3 = rotatePointCCW(qx3, qy3, xf.rcx, xf.rcy, xf.totalRad);
-        qx0 = p0.x; qy0 = p0.y; qx1 = p1.x; qy1 = p1.y;
-        qx2 = p2.x; qy2 = p2.y; qx3 = p3.x; qy3 = p3.y;
-      }
+    // 2. Single-pass capsule quad eraser (with convex-halfplane carving when eraserMode === 'split')
+    if (allowQuads) {
+      const quads = state.doc.quads;
+      const newQuads = [];
+      let clipPoly = null;
+      let wQuad = 0;
+      for (let i = 0, len = quads.length; i < len; i++) {
+        const q = quads[i];
+        if (q.layer === 'base' ? !visBase : !visDraw) {
+          quads[wQuad++] = q;
+          continue;
+        }
+        const scale = q.thousandth ? milScale : 1;
+        let qx0 = q.tl.x * scale, qy0 = q.tl.y * scale;
+        let qx1 = q.tr.x * scale, qy1 = q.tr.y * scale;
+        let qx2 = q.br.x * scale, qy2 = q.br.y * scale;
+        let qx3 = q.bl.x * scale, qy3 = q.bl.y * scale;
+        const isRadial = (Number.isFinite(q.radialAngle) && Math.abs(q.radialAngle) > 1e-6) || (q.moveRadial && dropCanvas !== 0);
+        if (isRadial) {
+          const xf = getElementRadialTransform('quad', q, milScale, dropCanvas);
+          const p0 = rotatePointCCW(qx0, qy0, xf.rcx, xf.rcy, xf.totalRad);
+          const p1 = rotatePointCCW(qx1, qy1, xf.rcx, xf.rcy, xf.totalRad);
+          const p2 = rotatePointCCW(qx2, qy2, xf.rcx, xf.rcy, xf.totalRad);
+          const p3 = rotatePointCCW(qx3, qy3, xf.rcx, xf.rcy, xf.totalRad);
+          qx0 = p0.x; qy0 = p0.y; qx1 = p1.x; qy1 = p1.y;
+          qx2 = p2.x; qy2 = p2.y; qx3 = p3.x; qy3 = p3.y;
+        }
 
-      if (maxBoxX < Math.min(qx0, qx1, qx2, qx3) || minBoxX > Math.max(qx0, qx1, qx2, qx3) ||
-          maxBoxY < Math.min(qy0, qy1, qy2, qy3) || minBoxY > Math.max(qy0, qy1, qy2, qy3)) {
-        quads[wQuad++] = q;
-        continue;
-      }
+        if (maxBoxX < Math.min(qx0, qx1, qx2, qx3) || minBoxX > Math.max(qx0, qx1, qx2, qx3) ||
+            maxBoxY < Math.min(qy0, qy1, qy2, qy3) || minBoxY > Math.max(qy0, qy1, qy2, qy3)) {
+          quads[wQuad++] = q;
+          continue;
+        }
 
-      let hit =
-        distSegmentToSegmentSq(x0, y0, x1, y1, qx0, qy0, qx1, qy1) <= rSq ||
-        distSegmentToSegmentSq(x0, y0, x1, y1, qx1, qy1, qx2, qy2) <= rSq ||
-        distSegmentToSegmentSq(x0, y0, x1, y1, qx2, qy2, qx3, qy3) <= rSq ||
-        distSegmentToSegmentSq(x0, y0, x1, y1, qx3, qy3, qx0, qy0) <= rSq;
+        let hit =
+          distSegmentToSegmentSq(x0, y0, x1, y1, qx0, qy0, qx1, qy1) <= rSq ||
+          distSegmentToSegmentSq(x0, y0, x1, y1, qx1, qy1, qx2, qy2) <= rSq ||
+          distSegmentToSegmentSq(x0, y0, x1, y1, qx2, qy2, qx3, qy3) <= rSq ||
+          distSegmentToSegmentSq(x0, y0, x1, y1, qx3, qy3, qx0, qy0) <= rSq;
 
-      if (!hit) {
-        let inside = false;
-        if ((qy0 > y1) !== (qy3 > y1) && x1 < ((qx3 - qx0) * (y1 - qy0)) / (qy3 - qy0 + 1e-12) + qx0) inside = !inside;
-        if ((qy1 > y1) !== (qy0 > y1) && x1 < ((qx0 - qx1) * (y1 - qy1)) / (qy0 - qy1 + 1e-12) + qx1) inside = !inside;
-        if ((qy2 > y1) !== (qy1 > y1) && x1 < ((qx1 - qx2) * (y1 - qy2)) / (qy1 - qy2 + 1e-12) + qx2) inside = !inside;
-        if ((qy3 > y1) !== (qy2 > y1) && x1 < ((qx2 - qx3) * (y1 - qy3)) / (qy2 - qy3 + 1e-12) + qx3) inside = !inside;
-        hit = inside;
-      }
+        if (!hit) {
+          let inside = false;
+          if ((qy0 > y1) !== (qy3 > y1) && x1 < ((qx3 - qx0) * (y1 - qy0)) / (qy3 - qy0 + 1e-12) + qx0) inside = !inside;
+          if ((qy1 > y1) !== (qy0 > y1) && x1 < ((qx0 - qx1) * (y1 - qy1)) / (qy0 - qy1 + 1e-12) + qx1) inside = !inside;
+          if ((qy2 > y1) !== (qy1 > y1) && x1 < ((qx1 - qx2) * (y1 - qy2)) / (qy1 - qy2 + 1e-12) + qx2) inside = !inside;
+          if ((qy3 > y1) !== (qy2 > y1) && x1 < ((qx2 - qx3) * (y1 - qy3)) / (qy2 - qy3 + 1e-12) + qx3) inside = !inside;
+          hit = inside;
+        }
 
-      if (hit) {
-        if (state.selection.size > 0) state.selection.delete(q.id);
-        changed = true;
-      } else {
-        quads[wQuad++] = q;
+        if (hit) {
+          if (state.selection.size > 0) state.selection.delete(q.id);
+          changed = true;
+          if (splitMode && !isRadial) {
+            if (!clipPoly) clipPoly = buildCapsulePolygon(x0, y0, x1, y1, r, 10);
+            const carved = subtractConvexFromQuad(
+              [{ x: qx0, y: qy0 }, { x: qx1, y: qy1 }, { x: qx2, y: qy2 }, { x: qx3, y: qy3 }],
+              clipPoly
+            );
+            for (const sq of carved) {
+              const cloned = cloneItemArrayProps(q);
+              cloned.id = BlkParser.nextId('quad');
+              cloned.tl = { x: fromCanvasUnit(sq.tl.x, !!q.thousandth, milScale), y: fromCanvasUnit(sq.tl.y, !!q.thousandth, milScale) };
+              cloned.tr = { x: fromCanvasUnit(sq.tr.x, !!q.thousandth, milScale), y: fromCanvasUnit(sq.tr.y, !!q.thousandth, milScale) };
+              cloned.br = { x: fromCanvasUnit(sq.br.x, !!q.thousandth, milScale), y: fromCanvasUnit(sq.br.y, !!q.thousandth, milScale) };
+              cloned.bl = { x: fromCanvasUnit(sq.bl.x, !!q.thousandth, milScale), y: fromCanvasUnit(sq.bl.y, !!q.thousandth, milScale) };
+              newQuads.push(cloned);
+            }
+          }
+        } else {
+          quads[wQuad++] = q;
+        }
       }
+      if (wQuad !== quads.length) quads.length = wQuad;
+      for (let i = 0; i < newQuads.length; i++) quads.push(newQuads[i]);
     }
-    if (wQuad !== quads.length) quads.length = wQuad;
 
     // 3. Single-pass capsule circle eraser
-    const circles = state.doc.circles;
-    if (circles.length > 0) {
+    if (allowCircles && state.doc.circles.length > 0) {
+      const circles = state.doc.circles;
       let wCirc = 0;
       for (let i = 0; i < circles.length; i++) {
         const c = circles[i];
@@ -4191,15 +4861,22 @@
       if (wCirc !== circles.length) circles.length = wCirc;
     }
 
-    // 4. Single-pass capsule text eraser
-    const texts = state.doc.texts;
-    if (texts.length > 0) {
+    // 4. Single-pass capsule text / color-dot eraser
+    if (allowTexts && state.doc.texts.length > 0) {
+      const texts = state.doc.texts;
       let wTxt = 0;
       for (let i = 0; i < texts.length; i++) {
         const t = texts[i];
         if (t.layer === 'base' ? !visBase : !visDraw) { texts[wTxt++] = t; continue; }
-        const b = getShapeBoundsCanvas('text', t);
-        if (segIntersectsBox(x0, y0, x1, y1, b.minX - r, b.minY - r, b.maxX + r, b.maxY + r)) {
+        let hit = false;
+        if (isSoloWtCircleText(t)) {
+          const dc = getWtTextCircleWorld(t, milScale, dropCanvas, effFontMult);
+          hit = distToSegmentSq(dc.cx, dc.cy, x0, y0, x1, y1) <= (r + dc.r) * (r + dc.r);
+        } else {
+          const b = getShapeBoundsCanvas('text', t);
+          hit = segIntersectsBox(x0, y0, x1, y1, b.minX - r, b.minY - r, b.maxX + r, b.maxY + r);
+        }
+        if (hit) {
           if (state.selection.size > 0) state.selection.delete(t.id);
           changed = true;
         } else {
@@ -4377,7 +5054,8 @@
     const vDraw = isLayerVisible('draw') ? 1 : 0;
     const lBase = isLayerLocked('base') ? 1 : 0;
     const lDraw = isLayerLocked('draw') ? 1 : 0;
-    return `${state.previewMode}|${state.options.colorLayers ? 1 : 0}|${isMotionColorActive() ? 1 : 0}|${vBase}${vDraw}${lBase}${lDraw}|${theme.reticle}|${theme.glow || ''}`;
+    const halo = state.options.contrastHalo ? 1 : 0;
+    return `${state.previewMode}|${state.options.colorLayers ? 1 : 0}|${isMotionColorActive() ? 1 : 0}|${halo}|${vBase}${vDraw}${lBase}${lDraw}|${theme.reticle}|${theme.glow || ''}`;
   }
 
   function isActiveShapeTransformDrag() {
@@ -4392,7 +5070,7 @@
 
   function renderBackdropLayers(theme) {
     ctx.fillStyle = theme.bgOuter;
-    ctx.fillRect(0, 0, canvasW, canvasH);
+    ctx.fillRect(-canvasW, -canvasH, canvasW * 3, canvasH * 3);
 
     const origin = worldToScreen(0, 0);
     const vpHalfX = 0.5 * (16 / 9);
@@ -4410,34 +5088,46 @@
 
       ctx.fillStyle = grad;
       ctx.fillRect(vpTL.x, vpTL.y, vpW, vpH);
-
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
-      ctx.strokeRect(vpTL.x, vpTL.y, vpW, vpH);
     } else {
       ctx.fillStyle = theme.bgScope;
-      ctx.fillRect(0, 0, canvasW, canvasH);
-
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
-      ctx.strokeRect(vpTL.x, vpTL.y, vpW, vpH);
+      ctx.fillRect(-canvasW, -canvasH, canvasW * 3, canvasH * 3);
     }
+
+    ctx.lineWidth = state.doc.header.drawSightMask ? 2 : 1.5;
+    ctx.strokeStyle = state.doc.header.drawSightMask ? 'rgba(0, 0, 0, 0.6)' : 'rgba(0, 0, 0, 0.45)';
+    ctx.strokeRect(vpTL.x, vpTL.y, vpW, vpH);
 
     const camS = state.cam.scale;
 
-    // 2. Reference Image Overlay + Crop ROI Box
-    if (state.refImage.img && state.refImage.visible) {
+    // 2. Reference Image Overlay + Paired Tone Image + Crop ROI Box
+    const baseRefImg = getActiveRefImage();
+    if (baseRefImg && (state.refImage.visible || (state.toneImage.img && state.toneImage.visible))) {
       const r = state.refImage;
+      const ti = state.toneImage;
       const center = worldToScreen(r.x, r.y);
-      const aspect = r.img.width / (r.img.height || 1);
+      const aspect = baseRefImg.width / (baseRefImg.height || 1);
       const targetH = r.scale * camS;
       const targetW = targetH * aspect;
 
       ctx.save();
-      ctx.globalAlpha = r.opacity;
       ctx.translate(center.x, center.y);
       ctx.rotate((r.rotation * Math.PI) / 180);
-      ctx.drawImage(r.img, -targetW / 2, -targetH / 2, targetW, targetH);
+
+      if (r.img && r.visible) {
+        ctx.globalAlpha = r.opacity;
+        ctx.drawImage(r.img, -targetW / 2, -targetH / 2, targetW, targetH);
+      }
+
+      if (ti.img && (ti.visible || (!r.img && r.visible))) {
+        const toneAspect = ti.img.width / (ti.img.height || 1);
+        const tScale = ti.scaleMult || 1;
+        const toneH = targetH * tScale;
+        const toneW = toneH * toneAspect;
+        const tOffX = (ti.offsetX || 0) * camS;
+        const tOffY = (ti.offsetY || 0) * camS;
+        ctx.globalAlpha = ti.visible ? ti.opacity : r.opacity;
+        ctx.drawImage(ti.img, -toneW / 2 + tOffX, -toneH / 2 + tOffY, toneW, toneH);
+      }
 
       const previewStyle = elSelTracePreviewStyle ? elSelTracePreviewStyle.value : 'cyan';
       const showTracePreview = elChkTraceLivePreview ? elChkTraceLivePreview.checked : false;
@@ -4460,7 +5150,7 @@
       }
       ctx.restore();
 
-      if (r.editOnCanvas) {
+      if (r.editOnCanvas && r.visible) {
         ctx.save();
         ctx.translate(center.x, center.y);
         ctx.rotate((r.rotation * Math.PI) / 180);
@@ -4483,7 +5173,7 @@
         ctx.restore();
       }
 
-      if (state.traceCrop.active || state.traceCrop.editing) {
+      if (r.visible && (state.traceCrop.active || state.traceCrop.editing)) {
         const crop = state.traceCrop;
         const corners = [
           worldToScreen(refNormToWorld(crop.x0, crop.y0).x, refNormToWorld(crop.x0, crop.y0).y),
@@ -4545,9 +5235,11 @@
     const entriesOverride = opts.entriesOverride || null;
     const includeTracePreview = !!opts.includeTracePreview;
 
-    const effFontMult = getEffectiveFontMult(state.doc.header);
+    const effFontMult = getTextFontMult(state.doc.header);
     const baseLineWidth = getEffectiveLineWidth(state.doc.header);
     const totalCount = state.doc.lines.length + state.doc.quads.length;
+    const useHalo = !!state.options.contrastHalo && (!fastMode || totalCount < 6000);
+    const haloColor = state.previewMode === 'day' ? 'rgba(255, 255, 255, 0.85)' : 'rgba(8, 10, 14, 0.88)';
     const lineScaleFactor = (state.doc.header?.reticle?.included && state.doc.header?.reticle?.overridden)
       ? Math.max(0.75, 0.8 + Math.max(0, state.doc.header.reticle.lineWidth || 0) * 0.9)
       : (state.doc.header.lineSizeMult || 1);
@@ -4618,14 +5310,32 @@
         } else {
           targetCtx.arc(sx, sy, rPx, sRad, eRad);
         }
+        const cw = Math.max(1, (c.size || 1.5) * lineScaleFactor);
+        if (useHalo) {
+          targetCtx.strokeStyle = haloColor;
+          targetCtx.lineWidth = cw + 2.4;
+          targetCtx.stroke();
+        }
         targetCtx.strokeStyle = isSel ? '#f59e0b' : itemColorStyle(c);
-        targetCtx.lineWidth = Math.max(1, (c.size || 1.5) * lineScaleFactor);
+        targetCtx.lineWidth = cw;
         targetCtx.stroke();
       }
     };
 
     const drawTextList = (list, filterBySelectionMode) => {
       if (list.length === 0) return;
+      let circleBatchColor = null;
+      let circleBatchCount = 0;
+      const selectedDotOverlays = [];
+
+      const flushCircleBatch = () => {
+        if (circleBatchCount === 0) return;
+        targetCtx.fillStyle = circleBatchColor;
+        targetCtx.fill();
+        circleBatchCount = 0;
+        circleBatchColor = null;
+      };
+
       targetCtx.textBaseline = 'middle';
       for (let i = 0; i < list.length; i++) {
         const t = list[i];
@@ -4635,6 +5345,32 @@
           if (excludeSelection && movingSel) continue;
           if (onlySelection && !movingSel) continue;
         }
+        const isSel = hasSel && selSet.has(t.id);
+
+        if (isSoloWtCircleText(t)) {
+          const dc = getWtTextCircleWorld(t, milScale, dropCanvas, effFontMult);
+          if (dc.cx + dc.r < viewMinX || dc.cx - dc.r > viewMaxX || dc.cy + dc.r < viewMinY || dc.cy - dc.r > viewMaxY) {
+            continue;
+          }
+          const sx = halfCW + (dc.cx - camX) * camS;
+          const sy = halfCH + (dc.cy - camY) * camS;
+          const rPx = Math.max(0.45, dc.r * camS);
+          const customCol = (!colorByMotion && !colorByLayer && t.color) ? formatRgbaCache(t.color) : null;
+          const dotCol = customCol || itemColorStyle(t);
+
+          if (circleBatchColor !== dotCol || circleBatchCount >= 4096) {
+            flushCircleBatch();
+            circleBatchColor = dotCol;
+            targetCtx.beginPath();
+          }
+          targetCtx.moveTo(sx + rPx, sy);
+          targetCtx.arc(sx, sy, rPx, 0, Math.PI * 2);
+          circleBatchCount++;
+          if (isSel) selectedDotOverlays.push({ sx, sy, rPx });
+          continue;
+        }
+
+        flushCircleBatch();
         const th = !!t.thousandth;
         const xf = getElementRadialTransform('text', t, milScale, dropCanvas);
         let wx = toCanvasUnit(t.x, th, milScale);
@@ -4644,34 +5380,99 @@
           wx = p.x; wy = p.y;
         }
         wy += xf.shiftY;
-        if (wx + 0.5 < viewMinX || wx - 0.5 > viewMaxX || wy + 0.25 < viewMinY || wy - 0.25 > viewMaxY) {
+        const safeSize = (typeof t.size === 'number' && t.size > 0) ? t.size : 1;
+        const fontSizeSight = safeSize * WT_TEXT_METRICS.SIZE_SCALE * effFontMult;
+        const spanCull = Math.max(0.35, fontSizeSight * ((t.text || '').length + 2));
+        if (wx + spanCull < viewMinX || wx - spanCull > viewMaxX || wy + spanCull < viewMinY || wy - spanCull > viewMaxY) {
           continue;
         }
+
         const sx = halfCW + (wx - camX) * camS;
         const sy = halfCH + (wy - camY) * camS;
-        const fontPx = Math.max(9, 13 * (t.size || 1) * effFontMult * (camS / BASE_SCALE));
-        const isSel = hasSel && selSet.has(t.id);
+        const fontPx = Math.max(4, fontSizeSight * camS);
+        const customCol = (!isSel && !colorByMotion && !colorByLayer && t.color) ? formatRgbaCache(t.color) : null;
+        const fillCol = isSel ? '#f59e0b' : (customCol || itemColorStyle(t));
+
+        if (isSoloWtHBarText(t)) {
+          const alignVal = t.align || 0;
+          const xAnchor = sx + WT_TEXT_METRICS.X_OFFSET_EM * fontPx;
+          const x0 = alignVal === 1 ? xAnchor : (alignVal === -1 ? xAnchor - fontPx : xAnchor - fontPx * 0.5);
+          const baselineY = sy + WT_TEXT_METRICS.BASELINE_OFFSET * fontPx;
+          const rx = x0 + 0.09033 * fontPx;
+          const ry = baselineY - 0.48242 * fontPx;
+          const rw = 0.72363 * fontPx;
+          const rh = 0.23291 * fontPx;
+          if (useHalo) {
+            targetCtx.strokeStyle = haloColor;
+            targetCtx.lineWidth = 2;
+            targetCtx.strokeRect(rx, ry, rw, rh);
+          }
+          targetCtx.fillStyle = fillCol;
+          targetCtx.fillRect(rx, ry, rw, rh);
+          continue;
+        }
 
         targetCtx.font = `600 ${fontPx}px "Segoe UI", sans-serif`;
         targetCtx.textAlign = t.align === 1 ? 'left' : t.align === -1 ? 'right' : 'center';
-        targetCtx.fillStyle = isSel ? '#f59e0b' : itemColorStyle(t);
+        if (useHalo) {
+          targetCtx.strokeStyle = haloColor;
+          targetCtx.lineWidth = Math.max(2, fontPx * 0.16);
+          targetCtx.lineJoin = 'round';
+          targetCtx.strokeText(t.text || '', sx, sy);
+        }
+        targetCtx.fillStyle = fillCol;
         targetCtx.fillText(t.text || '', sx, sy);
+      }
+      flushCircleBatch();
+
+      if (selectedDotOverlays.length > 0) {
+        targetCtx.save();
+        targetCtx.shadowBlur = 0;
+        targetCtx.strokeStyle = '#f59e0b';
+        targetCtx.lineWidth = 1.4;
+        targetCtx.beginPath();
+        let ringCount = 0;
+        for (let k = 0; k < selectedDotOverlays.length; k++) {
+          const d = selectedDotOverlays[k];
+          const rr = Math.max(2, d.rPx);
+          targetCtx.moveTo(d.sx + rr, d.sy);
+          targetCtx.arc(d.sx, d.sy, rr, 0, Math.PI * 2);
+          ringCount++;
+          if (ringCount >= 4096) {
+            targetCtx.stroke();
+            targetCtx.beginPath();
+            ringCount = 0;
+          }
+        }
+        if (ringCount > 0) targetCtx.stroke();
+        targetCtx.restore();
       }
     };
 
     targetCtx.save();
 
-    // Live Auto-Trace Preview vectors (cached in vectorCacheCanvas during pan/zoom)
-    if (includeTracePreview && state.refImage.img && state.refImage.visible) {
+    // Live Auto-Trace Preview vectors & Color Points (cached in vectorCacheCanvas during pan/zoom)
+    if (includeTracePreview && getActiveRefImage()) {
       const showTrace = elChkTraceLivePreview ? elChkTraceLivePreview.checked : false;
-      if (showTrace && (state.tracePreview.lines.length > 0 || state.tracePreview.quads.length > 0)) {
+      const tpTexts = state.tracePreview.texts || [];
+      if (showTrace && (state.tracePreview.lines.length > 0 || state.tracePreview.quads.length > 0 || tpTexts.length > 0)) {
         const previewStyle = elSelTracePreviewStyle ? elSelTracePreviewStyle.value : 'cyan';
+        const isInGame = previewStyle === 'ingame';
         const isContrast = previewStyle === 'contrast';
         const isMask = previewStyle === 'mask';
+        const trueWidth = isInGame || !!(elChkTraceTrueWidth && elChkTraceTrueWidth.checked);
+        const previewLineW = trueWidth ? Math.max(1.0, baseLineWidth * (camS / BASE_SCALE)) : 1.25;
         targetCtx.save();
         targetCtx.shadowBlur = 0;
         if (state.tracePreview.quads.length > 0) {
-          targetCtx.fillStyle = isContrast ? 'rgba(250, 204, 21, 0.42)' : (isMask ? 'rgba(34, 211, 238, 0.45)' : 'rgba(56, 189, 248, 0.35)');
+          if (isInGame) {
+            targetCtx.fillStyle = theme.reticle;
+          } else {
+            const qAlpha = trueWidth ? 0.78 : (isMask ? 0.45 : (isContrast ? 0.42 : 0.35));
+            targetCtx.fillStyle = isContrast
+              ? `rgba(250, 204, 21, ${qAlpha})`
+              : (isMask ? `rgba(34, 211, 238, ${qAlpha})` : `rgba(56, 189, 248, ${qAlpha})`);
+          }
           targetCtx.beginPath();
           let qBatch = 0;
           const tpQuads = state.tracePreview.quads;
@@ -4698,6 +5499,11 @@
         }
         if (state.tracePreview.lines.length > 0) {
           const tpLines = state.tracePreview.lines;
+          if (trueWidth) {
+            const useFast = fastMode && tpLines.length > 4000;
+            targetCtx.lineCap = useFast ? 'butt' : 'round';
+            targetCtx.lineJoin = useFast ? 'miter' : 'round';
+          }
           const strokeChunk = (style, width) => {
             targetCtx.strokeStyle = style;
             targetCtx.lineWidth = width;
@@ -4721,13 +5527,43 @@
             }
             if (lBatch > 0) targetCtx.stroke();
           };
-          if (isContrast) {
+          if (isInGame) {
+            strokeChunk(theme.reticle, previewLineW);
+          } else if (isContrast) {
             targetCtx.lineCap = fastMode && tpLines.length > 2500 ? 'butt' : 'round';
-            strokeChunk('rgba(10, 14, 20, 0.85)', 3.2);
-            strokeChunk('#22d3ee', 1.5);
+            strokeChunk('rgba(10, 14, 20, 0.85)', Math.max(3.2, previewLineW + 1.8));
+            strokeChunk('#22d3ee', Math.max(1.5, previewLineW));
           } else {
-            strokeChunk(isMask ? 'rgba(34, 211, 238, 0.96)' : 'rgba(56, 189, 248, 0.88)', 1.25);
+            strokeChunk(isMask ? 'rgba(34, 211, 238, 0.96)' : 'rgba(56, 189, 248, 0.88)', previewLineW);
           }
+        }
+        if (tpTexts.length > 0) {
+          let batchCol = null;
+          let batchCount = 0;
+          const flushDots = () => {
+            if (batchCount === 0) return;
+            targetCtx.fillStyle = batchCol;
+            targetCtx.fill();
+            batchCount = 0;
+            batchCol = null;
+          };
+          for (let i = 0, len = tpTexts.length; i < len; i++) {
+            const d = tpTexts[i];
+            if (d.cx + d.r < viewMinX || d.cx - d.r > viewMaxX || d.cy + d.r < viewMinY || d.cy - d.r > viewMaxY) continue;
+            const col = `rgb(${d.cr},${d.cg},${d.cb})`;
+            if (batchCol !== col || batchCount >= 4096) {
+              flushDots();
+              batchCol = col;
+              targetCtx.beginPath();
+            }
+            const sx = halfCW + (d.cx - camX) * camS;
+            const sy = halfCH + (d.cy - camY) * camS;
+            const rPx = Math.max(0.45, d.r * camS);
+            targetCtx.moveTo(sx + rPx, sy);
+            targetCtx.arc(sx, sy, rPx, 0, Math.PI * 2);
+            batchCount++;
+          }
+          flushDots();
         }
         targetCtx.restore();
       }
@@ -4779,12 +5615,28 @@
             targetCtx.closePath();
             batchCount++;
             if (batchCount >= 4096) {
+              if (useHalo) {
+                targetCtx.save();
+                targetCtx.strokeStyle = haloColor;
+                targetCtx.lineWidth = 2.4;
+                targetCtx.stroke();
+                targetCtx.restore();
+              }
               targetCtx.fill();
               targetCtx.beginPath();
               batchCount = 0;
             }
           }
-          if (batchCount > 0) targetCtx.fill();
+          if (batchCount > 0) {
+            if (useHalo) {
+              targetCtx.save();
+              targetCtx.strokeStyle = haloColor;
+              targetCtx.lineWidth = 2.4;
+              targetCtx.stroke();
+              targetCtx.restore();
+            }
+            targetCtx.fill();
+          }
         }
         if (selQuadPts.length > 0) {
           targetCtx.save();
@@ -4840,12 +5692,28 @@
             targetCtx.lineTo(halfCW + (pts[1].x - camX) * camS, halfCH + (pts[1].y - camY) * camS);
             batchCount++;
             if (batchCount >= 4096) {
+              if (useHalo) {
+                targetCtx.strokeStyle = haloColor;
+                targetCtx.lineWidth = baseLineWidth + 2.4;
+                targetCtx.stroke();
+                targetCtx.strokeStyle = groupColorStyle(grp);
+                targetCtx.lineWidth = baseLineWidth;
+              }
               targetCtx.stroke();
               targetCtx.beginPath();
               batchCount = 0;
             }
           }
-          if (batchCount > 0) targetCtx.stroke();
+          if (batchCount > 0) {
+            if (useHalo) {
+              targetCtx.strokeStyle = haloColor;
+              targetCtx.lineWidth = baseLineWidth + 2.4;
+              targetCtx.stroke();
+              targetCtx.strokeStyle = groupColorStyle(grp);
+              targetCtx.lineWidth = baseLineWidth;
+            }
+            targetCtx.stroke();
+          }
         }
         if (selLinePts.length > 0) {
           targetCtx.strokeStyle = '#f59e0b';
@@ -4858,12 +5726,28 @@
             targetCtx.lineTo(halfCW + (pts[1].x - camX) * camS, halfCH + (pts[1].y - camY) * camS);
             batchCount++;
             if (batchCount >= 4096) {
+              if (useHalo) {
+                targetCtx.strokeStyle = haloColor;
+                targetCtx.lineWidth = baseLineWidth + 2.4;
+                targetCtx.stroke();
+                targetCtx.strokeStyle = groupColorStyle(grp);
+                targetCtx.lineWidth = baseLineWidth;
+              }
               targetCtx.stroke();
               targetCtx.beginPath();
               batchCount = 0;
             }
           }
-          if (batchCount > 0) targetCtx.stroke();
+          if (batchCount > 0) {
+            if (useHalo) {
+              targetCtx.strokeStyle = haloColor;
+              targetCtx.lineWidth = baseLineWidth + 2.4;
+              targetCtx.stroke();
+              targetCtx.strokeStyle = groupColorStyle(grp);
+              targetCtx.lineWidth = baseLineWidth;
+            }
+            targetCtx.stroke();
+          }
         }
       }
 
@@ -4925,12 +5809,28 @@
 
         batchCount++;
         if (batchCount >= 4096) {
+          if (useHalo) {
+            targetCtx.save();
+            targetCtx.strokeStyle = haloColor;
+            targetCtx.lineWidth = 2.4;
+            targetCtx.stroke();
+            targetCtx.restore();
+          }
           targetCtx.fill();
           targetCtx.beginPath();
           batchCount = 0;
         }
       }
-      if (batchCount > 0) targetCtx.fill();
+      if (batchCount > 0) {
+        if (useHalo) {
+          targetCtx.save();
+          targetCtx.strokeStyle = haloColor;
+          targetCtx.lineWidth = 2.4;
+          targetCtx.stroke();
+          targetCtx.restore();
+        }
+        targetCtx.fill();
+      }
     }
 
     if (selectedQuadIndices.length > 0) {
@@ -4978,6 +5878,18 @@
       targetCtx.beginPath();
       let batchCount = 0;
 
+      const strokeLinesChunk = () => {
+        if (batchCount === 0) return;
+        if (useHalo) {
+          targetCtx.strokeStyle = haloColor;
+          targetCtx.lineWidth = baseLineWidth + 2.4;
+          targetCtx.stroke();
+          targetCtx.strokeStyle = groupColorStyle(grp);
+          targetCtx.lineWidth = baseLineWidth;
+        }
+        targetCtx.stroke();
+      };
+
       for (let i = 0; i < lLen; i++) {
         const flags = lF[i];
         const isBase = flags & 1;
@@ -5010,12 +5922,12 @@
 
         batchCount++;
         if (batchCount >= 4096) {
-          targetCtx.stroke();
+          strokeLinesChunk();
           targetCtx.beginPath();
           batchCount = 0;
         }
       }
-      if (batchCount > 0) targetCtx.stroke();
+      strokeLinesChunk();
     }
 
     if (selectedLineIndices.length > 0) {
@@ -5045,12 +5957,14 @@
   }
 
   function getTracePreviewSig() {
-    if (!state.refImage.img || !state.refImage.visible) return '';
+    if (!getActiveRefImage()) return '';
     if (!elChkTraceLivePreview || !elChkTraceLivePreview.checked) return '';
     const tp = state.tracePreview;
-    if (tp.lines.length === 0 && tp.quads.length === 0) return '';
+    const tpTextsLen = tp.texts ? tp.texts.length : 0;
+    if (tp.lines.length === 0 && tp.quads.length === 0 && tpTextsLen === 0) return '';
     const style = elSelTracePreviewStyle ? elSelTracePreviewStyle.value : 'cyan';
-    return `${tp.lines.length}:${tp.quads.length}:${style}`;
+    const trueW = elChkTraceTrueWidth && elChkTraceTrueWidth.checked ? 1 : 0;
+    return `${tp.version}:${tp.lines.length}:${tp.quads.length}:${tpTextsLen}:${style}:${trueW}`;
   }
 
   function ensureVectorCache(theme, excludeSelection, fastMode) {
@@ -5062,10 +5976,9 @@
     const camY = state.cam.y;
     const camS = state.cam.scale;
     const baseLineWidth = getEffectiveLineWidth(state.doc.header);
-    const effFontMult = getEffectiveFontMult(state.doc.header);
+    const effFontMult = getTextFontMult(state.doc.header);
     const cullMargin = Math.max(0.02, (baseLineWidth + 6) / camS);
-    const halfCW = canvasW * 0.5;
-    const halfCH = canvasH * 0.5;
+    const { halfW: halfCW, halfH: halfCH } = getViewSpanHalfExtents();
     const viewMinX = camX - halfCW / camS - cullMargin;
     const viewMaxX = camX + halfCW / camS + cullMargin;
     const viewMinY = camY - halfCH / camS - cullMargin;
@@ -5117,10 +6030,12 @@
     }
 
     const perfT0 = debugPerf.enabled ? performance.now() : 0;
-    const padX = Math.min(360, Math.round(canvasW * 0.35));
-    const padY = Math.min(360, Math.round(canvasH * 0.35));
-    const wantLogW = canvasW + padX * 2;
-    const wantLogH = canvasH + padY * 2;
+    const spanW = halfCW * 2;
+    const spanH = halfCH * 2;
+    const padX = Math.min(360, Math.round(spanW * 0.35));
+    const padY = Math.min(360, Math.round(spanH * 0.35));
+    const wantLogW = spanW + padX * 2;
+    const wantLogH = spanH + padY * 2;
     const rawPhysW = Math.max(1, Math.round(wantLogW * dpr));
     const rawPhysH = Math.max(1, Math.round(wantLogH * dpr));
     const clampScale = Math.min(1, 3072 / Math.max(rawPhysW, rawPhysH));
@@ -5226,10 +6141,9 @@
     const dropCanvas = getPreviewDropCanvas();
     const themeKey = getVectorThemeKey(theme);
     const camS = state.cam.scale;
-    const halfCW = canvasW * 0.5;
-    const halfCH = canvasH * 0.5;
+    const { halfW: halfCW, halfH: halfCH } = getViewSpanHalfExtents();
     const baseLineWidth = getEffectiveLineWidth(state.doc.header);
-    const effFontMult = getEffectiveFontMult(state.doc.header);
+    const effFontMult = getTextFontMult(state.doc.header);
     const cullMargin = Math.max(0.02, (baseLineWidth + 6) / camS);
     const viewMinX = state.cam.x - halfCW / camS - cullMargin;
     const viewMaxX = state.cam.x + halfCW / camS + cullMargin;
@@ -5290,10 +6204,12 @@
     const centerCamX = mode === 'move' ? state.cam.x - shiftX : state.cam.x;
     const centerCamY = mode === 'move' ? state.cam.y - shiftY : state.cam.y;
 
-    const padX = Math.min(360, Math.round(canvasW * 0.35));
-    const padY = Math.min(360, Math.round(canvasH * 0.35));
-    const wantLogW = canvasW + padX * 2;
-    const wantLogH = canvasH + padY * 2;
+    const spanW = halfCW * 2;
+    const spanH = halfCH * 2;
+    const padX = Math.min(360, Math.round(spanW * 0.35));
+    const padY = Math.min(360, Math.round(spanH * 0.35));
+    const wantLogW = spanW + padX * 2;
+    const wantLogH = spanH + padY * 2;
     const rawPhysW = Math.max(1, Math.round(wantLogW * dpr));
     const rawPhysH = Math.max(1, Math.round(wantLogH * dpr));
     const clampScale = Math.min(1, 3072 / Math.max(rawPhysW, rawPhysH));
@@ -5504,23 +6420,25 @@
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const theme = getThemeColors();
-      renderBackdropLayers(theme);
+      withViewRotation(ctx, () => {
+        const theme = getThemeColors();
+        renderBackdropLayers(theme);
 
-      // 5. Persistent 2-Layer Vector Caches (warm unselected background + persistent selection layer)
-      const splitSel = hasUnlockedSelection();
-      ensureVectorCache(theme, splitSel, false);
-      blitVectorCache(ctx);
-      if (splitSel) {
-        ensureActiveDragCache('idle', theme, 0, 0, false);
-        blitActiveDragCache(ctx, 0, 0);
-      }
+        // 5. Persistent 2-Layer Vector Caches (warm unselected background + persistent selection layer)
+        const splitSel = hasUnlockedSelection();
+        ensureVectorCache(theme, splitSel, false);
+        blitVectorCache(ctx);
+        if (splitSel) {
+          ensureActiveDragCache('idle', theme, 0, 0, false);
+          blitActiveDragCache(ctx, 0, 0);
+        }
 
-      // 6. Tank Sight HUD Widgets Overlay (rangefinder, turret, fov, gunReady, bulletType)
-      renderHudWidgetsOverlay(theme);
+        // 6. Tank Sight HUD Widgets Overlay (rangefinder, turret, fov, gunReady, bulletType)
+        renderHudWidgetsOverlay(theme);
 
-      // 7. Selection Bounding Box & Handles
-      renderSelectionOverlay();
+        // 7. Selection Bounding Box & Handles
+        renderSelectionOverlay();
+      });
 
       ctx.restore();
     } finally {
@@ -5537,20 +6455,22 @@
     mainCtx.save();
     mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    renderBackdropLayers(theme);
+    withViewRotation(mainCtx, () => {
+      renderBackdropLayers(theme);
 
-    ensureVectorCache(theme, splitSel, true);
-    blitVectorCache(mainCtx);
+      ensureVectorCache(theme, splitSel, true);
+      blitVectorCache(mainCtx);
 
-    if (activeDrag) {
-      renderActiveDragLayer(mainCtx, theme);
-    } else if (splitSel) {
-      ensureActiveDragCache('idle', theme, 0, 0, true);
-      blitActiveDragCache(mainCtx, 0, 0);
-    }
+      if (activeDrag) {
+        renderActiveDragLayer(mainCtx, theme);
+      } else if (splitSel) {
+        ensureActiveDragCache('idle', theme, 0, 0, true);
+        blitActiveDragCache(mainCtx, 0, 0);
+      }
 
-    renderHudWidgetsOverlay(theme);
-    renderSelectionOverlay();
+      renderHudWidgetsOverlay(theme);
+      renderSelectionOverlay();
+    });
     renderToolPreview();
 
     mainCtx.restore();
@@ -5671,15 +6591,20 @@
 
     const halfCW = canvasW * 0.5;
     const halfCH = canvasH * 0.5;
+    const { halfW: spanHalfW, halfH: spanHalfH } = getViewSpanHalfExtents();
     const camX = state.cam.x;
     const camY = state.cam.y;
     const camS = state.cam.scale;
-    const tlX = camX - halfCW / camS;
-    const brX = camX + halfCW / camS;
-    const tlY = camY - halfCH / camS;
-    const brY = camY + halfCH / camS;
+    const tlX = camX - spanHalfW / camS;
+    const brX = camX + spanHalfW / camS;
+    const tlY = camY - spanHalfH / camS;
+    const brY = camY + spanHalfH / camS;
     const startX = Math.floor(tlX / drawStep) * drawStep;
     const startY = Math.floor(tlY / drawStep) * drawStep;
+    const minSy = halfCH - spanHalfH;
+    const maxSy = halfCH + spanHalfH;
+    const minSx = halfCW - spanHalfW;
+    const maxSx = halfCW + spanHalfW;
 
     ctx.save();
     ctx.strokeStyle = theme.grid;
@@ -5687,13 +6612,13 @@
     ctx.beginPath();
     for (let wx = startX; wx <= brX; wx += drawStep) {
       const sx = halfCW + (wx - camX) * camS;
-      ctx.moveTo(sx, 0);
-      ctx.lineTo(sx, canvasH);
+      ctx.moveTo(sx, minSy);
+      ctx.lineTo(sx, maxSy);
     }
     for (let wy = startY; wy <= brY; wy += drawStep) {
       const sy = halfCH + (wy - camY) * camS;
-      ctx.moveTo(0, sy);
-      ctx.lineTo(canvasW, sy);
+      ctx.moveTo(minSx, sy);
+      ctx.lineTo(maxSx, sy);
     }
     ctx.stroke();
 
@@ -5701,10 +6626,10 @@
     const originY = halfCH + (0 - camY) * camS;
     ctx.strokeStyle = theme.axis;
     ctx.beginPath();
-    ctx.moveTo(originX, 0);
-    ctx.lineTo(originX, canvasH);
-    ctx.moveTo(0, originY);
-    ctx.lineTo(canvasW, originY);
+    ctx.moveTo(originX, minSy);
+    ctx.lineTo(originX, maxSy);
+    ctx.moveTo(minSx, originY);
+    ctx.lineTo(maxSx, originY);
     ctx.stroke();
     ctx.restore();
   }
@@ -6199,6 +7124,19 @@
       }
 
       for (const t of bDoc.texts) {
+        if (isSoloWtCircleText(t)) {
+          const dc = getWtTextCircleWorld(t, bMilScale, dropCanvas, effFontMult);
+          const sp = worldToScreen(dc.cx, dc.cy);
+          const rPx = Math.max(0.45, dc.r * state.cam.scale);
+          const col = (!isMotionColorActive() && !state.options.colorLayers && t.color)
+            ? (formatRgbaCache(t.color) || itemStyle(t))
+            : itemStyle(t);
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
+          ctx.fill();
+          continue;
+        }
         const th = !!t.thousandth;
         const xf = getElementRadialTransform('text', t, bMilScale, dropCanvas);
         let wx = toCanvasUnit(t.x, th, bMilScale);
@@ -6209,11 +7147,13 @@
         }
         wy += xf.shiftY;
         const pos = worldToScreen(wx, wy);
-        const fontPx = Math.max(9, 13 * (t.size || 1) * effFontMult * (state.cam.scale / BASE_SCALE));
+        const fontPx = Math.max(4, (t.size || 1) * WT_TEXT_METRICS.SIZE_SCALE * effFontMult * state.cam.scale);
         ctx.font = `600 ${fontPx}px "Segoe UI", sans-serif`;
         ctx.textBaseline = 'middle';
         ctx.textAlign = t.align === 1 ? 'left' : t.align === -1 ? 'right' : 'center';
-        ctx.fillStyle = itemStyle(t);
+        ctx.fillStyle = (!isMotionColorActive() && !state.options.colorLayers && t.color)
+          ? (formatRgbaCache(t.color) || itemStyle(t))
+          : itemStyle(t);
         ctx.fillText(t.text || '', pos.x, pos.y);
       }
 
@@ -6598,11 +7538,12 @@
 
   function hitTestHudWidgetScreen(sx, sy) {
     if (!state.options.showHudOverlay || !state.hudEditor.editOnCanvas) return null;
+    const st = screenToStage(sx, sy);
     const order = ['bulletType', 'gunReady', 'rangefinder', 'turret'];
     for (const name of order) {
       const box = state.hudEditor.widgetScreenBoxes[name];
       if (!box) continue;
-      if (sx >= box.x - 4 && sx <= box.x + box.w + 4 && sy >= box.y - 4 && sy <= box.y + box.h + 4) {
+      if (st.x >= box.x - 4 && st.x <= box.x + box.w + 4 && st.y >= box.y - 4 && st.y <= box.y + box.h + 4) {
         return name;
       }
     }
@@ -6813,28 +7754,46 @@
   }
 
   function renderToolPreview() {
-    ctx.save();
+    withViewRotation(ctx, () => {
+      ctx.save();
 
-    if (state.pointer.inside && state.pointer.snapHit && state.tool !== 'select' && state.tool !== 'pan' && state.tool !== 'eraser') {
-      const sp = worldToScreen(state.pointer.snappedX, state.pointer.snappedY);
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, 5, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+      if (state.pointer.inside && state.pointer.snapHit && state.tool !== 'select' && state.tool !== 'pan' && state.tool !== 'eraser' && state.tool !== 'hatchfill') {
+        const sp = worldToScreen(state.pointer.snappedX, state.pointer.snappedY);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
 
-    if (state.drag && state.drag.type === 'marquee') {
-      const a = worldToScreen(state.drag.startX, state.drag.startY);
-      const b = worldToScreen(state.drag.currX, state.drag.currY);
-      const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
-      const w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y);
-      ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 1;
-      ctx.fillRect(x, y, w, h);
-      ctx.strokeRect(x, y, w, h);
-    }
+      if (state.drag && state.drag.type === 'marquee') {
+        const a = worldToScreen(state.drag.startX, state.drag.startY);
+        const b = worldToScreen(state.drag.currX, state.drag.currY);
+        const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+        const w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y);
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 1;
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
+      }
+
+      if (state.drag && state.drag.type === 'lasso' && state.drag.pts.length > 1) {
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([5, 3]);
+        ctx.beginPath();
+        state.drag.pts.forEach((pt, idx) => {
+          const sp = worldToScreen(pt.x, pt.y);
+          if (idx === 0) ctx.moveTo(sp.x, sp.y);
+          else ctx.lineTo(sp.x, sp.y);
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
 
     if (state.tool === 'line') {
       const start = state.drag?.type === 'line' ? { x: state.drag.x1, y: state.drag.y1 } : state.pendingLineStart;
@@ -6876,39 +7835,42 @@
       }
       if (state.options.brushStabilizer > 0.05 && state.drag.stabilizerPt) {
         const sPos = worldToScreen(state.drag.stabilizerPt.x, state.drag.stabilizerPt.y);
+        const stPtr = screenToStage(state.pointer.screenX, state.pointer.screenY);
         ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
         ctx.lineWidth = 1.2;
         ctx.setLineDash([3, 3]);
         ctx.beginPath();
         ctx.moveTo(sPos.x, sPos.y);
-        ctx.lineTo(state.pointer.screenX, state.pointer.screenY);
+        ctx.lineTo(stPtr.x, stPtr.y);
         ctx.stroke();
         ctx.setLineDash([]);
       }
     }
 
-    if ((state.tool === 'polyline' || state.tool === 'polygon' || state.tool === 'spline') && state.polyPoints.length > 0) {
+    if ((state.tool === 'polyline' || state.tool === 'polygon' || state.tool === 'spline' || state.tool === 'hatchfill') && state.polyPoints.length > 0) {
       const firstSp = worldToScreen(state.polyPoints[0].x, state.polyPoints[0].y);
-      const nearStartClose = state.polyPoints.length >= 3 && Math.hypot(state.pointer.screenX - firstSp.x, state.pointer.screenY - firstSp.y) <= 10;
+      const stPtr = screenToStage(state.pointer.screenX, state.pointer.screenY);
+      const nearStartClose = state.polyPoints.length >= 3 && Math.hypot(stPtr.x - firstSp.x, stPtr.y - firstSp.y) <= 10;
       const rawPts = nearStartClose
         ? state.polyPoints.slice()
         : state.polyPoints.concat([{ x: state.pointer.snappedX, y: state.pointer.snappedY }]);
       const previewPts = state.tool === 'spline'
         ? evaluateCatmullRomSpline(rawPts, state.options.splineSegs, nearStartClose)
         : rawPts;
-      ctx.strokeStyle = '#34d399';
-      ctx.fillStyle = 'rgba(52, 211, 153, 0.22)';
+      ctx.strokeStyle = state.tool === 'hatchfill' ? '#38bdf8' : '#34d399';
+      ctx.fillStyle = state.tool === 'hatchfill' ? 'rgba(56, 189, 248, 0.18)' : 'rgba(52, 211, 153, 0.22)';
       ctx.lineWidth = state.tool === 'spline' && state.options.splineMode === 'quadRibbon'
         ? Math.max(2, state.options.brushWidth * state.cam.scale)
         : 2;
-      for (const { sx, sy } of getMirrorTransforms()) {
+      const transforms = state.tool === 'hatchfill' ? [{ sx: 1, sy: 1 }] : getMirrorTransforms();
+      for (const { sx, sy } of transforms) {
         ctx.beginPath();
         previewPts.forEach((pt, idx) => {
           const sp = worldToScreen(pt.x * sx, pt.y * sy);
           if (idx === 0) ctx.moveTo(sp.x, sp.y);
           else ctx.lineTo(sp.x, sp.y);
         });
-        if (state.tool === 'polygon' && previewPts.length >= 3) {
+        if ((state.tool === 'polygon' || state.tool === 'hatchfill') && previewPts.length >= 3) {
           ctx.closePath();
           ctx.fill();
         }
@@ -6917,9 +7879,9 @@
       for (let i = 0; i < state.polyPoints.length; i++) {
         const sp = worldToScreen(state.polyPoints[i].x, state.polyPoints[i].y);
         ctx.beginPath();
-        const isStartAnchor = i === 0 && (state.tool === 'polygon' || state.tool === 'spline');
+        const isStartAnchor = i === 0 && (state.tool === 'polygon' || state.tool === 'spline' || state.tool === 'hatchfill');
         ctx.arc(sp.x, sp.y, isStartAnchor && nearStartClose ? 7 : (i === 0 ? 5 : 3.5), 0, Math.PI * 2);
-        ctx.fillStyle = isStartAnchor ? '#f59e0b' : '#34d399';
+        ctx.fillStyle = isStartAnchor ? '#f59e0b' : (state.tool === 'hatchfill' ? '#38bdf8' : '#34d399');
         ctx.fill();
       }
     }
@@ -6981,7 +7943,11 @@
       }
     }
 
+      ctx.restore();
+    });
+
     if (state.tool === 'eraser' && state.pointer.inside) {
+      ctx.save();
       ctx.strokeStyle = '#ef4444';
       ctx.fillStyle = 'rgba(239, 68, 68, 0.14)';
       ctx.lineWidth = 1.5;
@@ -6989,9 +7955,8 @@
       ctx.arc(state.pointer.screenX, state.pointer.screenY, state.options.eraserRadius, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
     }
-
-    ctx.restore();
   }
 
   // =========================================================================
@@ -7025,6 +7990,417 @@
     scheduleFrame();
   }
 
+  function generateHatchBandQuadsForMask(mask, w, h, opts) {
+    const angleDeg = opts.angleDeg ?? 45;
+    const spacingPx = Math.max(2.0, opts.spacingPx || 6.0);
+    const bandWidthPx = Math.max(1.0, Math.min(spacingPx * 0.9, opts.bandWidthPx || 2.0));
+    const halfBand = bandWidthPx * 0.5;
+    const minSpanPx = opts.minSpanPx ?? 2.0;
+    const pixelToWorld = opts.pixelToWorld;
+
+    const rad = (angleDeg * Math.PI) / 180;
+    const ux = Math.cos(rad);
+    const uy = Math.sin(rad);
+    const nx = -uy;
+    const ny = ux;
+
+    let dMin = Infinity;
+    let dMax = -Infinity;
+    for (const [cx, cy] of [[0, 0], [w, 0], [w, h], [0, h]]) {
+      const d = cx * nx + cy * ny;
+      if (d < dMin) dMin = d;
+      if (d > dMax) dMax = d;
+    }
+
+    const dStart = Math.ceil(dMin / spacingPx) * spacingPx;
+    const dt = 0.5;
+    const outQuads = [];
+
+    for (let d = dStart; d <= dMax; d += spacingPx) {
+      const ox = d * nx;
+      const oy = d * ny;
+      let tMin = -Infinity;
+      let tMax = Infinity;
+      if (Math.abs(ux) > 1e-8) {
+        const tx0 = (0 - ox) / ux;
+        const tx1 = (w - ox) / ux;
+        tMin = Math.max(tMin, Math.min(tx0, tx1));
+        tMax = Math.min(tMax, Math.max(tx0, tx1));
+      } else if (ox < 0 || ox >= w) continue;
+
+      if (Math.abs(uy) > 1e-8) {
+        const ty0 = (0 - oy) / uy;
+        const ty1 = (h - oy) / uy;
+        tMin = Math.max(tMin, Math.min(ty0, ty1));
+        tMax = Math.min(tMax, Math.max(ty0, ty1));
+      } else if (oy < 0 || oy >= h) continue;
+
+      if (tMax - tMin < minSpanPx) continue;
+
+      let active = false;
+      let spanStart = 0;
+      let spanLast = 0;
+      const emitSpan = (tA, tB) => {
+        if (tB - tA < minSpanPx) return;
+        const ax = ox + tA * ux, ay = oy + tA * uy;
+        const bx = ox + tB * ux, by = oy + tB * uy;
+        const p0 = pixelToWorld(ax + nx * halfBand, ay + ny * halfBand);
+        const p1 = pixelToWorld(bx + nx * halfBand, by + ny * halfBand);
+        const p2 = pixelToWorld(bx - nx * halfBand, by - ny * halfBand);
+        const p3 = pixelToWorld(ax - nx * halfBand, ay - ny * halfBand);
+        outQuads.push(makeNormalizedQuad(p0, p1, p2, p3));
+      };
+
+      for (let t = tMin; t <= tMax + 1e-4; t += dt) {
+        const ix = Math.floor(ox + t * ux);
+        const iy = Math.floor(oy + t * uy);
+        const inside = ix >= 0 && ix < w && iy >= 0 && iy < h && mask[iy * w + ix] === 1;
+        if (inside) {
+          if (!active) { active = true; spanStart = t; }
+          spanLast = t;
+        } else if (active && (t - spanLast) > 1.5) {
+          emitSpan(spanStart, spanLast);
+          active = false;
+        }
+      }
+      if (active) emitSpan(spanStart, spanLast);
+    }
+    return outQuads;
+  }
+
+  function applyMaskFillOrHatch(mask, gw, gh, pixelToWorld, pxPerWorld) {
+    const output = state.options.hatchOutput || 'lines';
+    const angleDeg = state.options.hatchAngle ?? 45;
+    const spacingWorld = Math.max(0.002, state.options.hatchSpacing || 0.012);
+    const widthWorld = Math.max(0.001, state.options.hatchWidth || 0.004);
+    const spacingPx = Math.max(1.8, spacingWorld * pxPerWorld);
+    const widthPx = Math.max(1.0, widthWorld * pxPerWorld);
+    const th = state.options.defaultThousandth;
+    const mv = state.options.defaultMoveRadial ? false : state.options.defaultMove;
+
+    let addedLines = 0;
+    let addedQuads = 0;
+
+    if (output === 'lines' || output === 'cross') {
+      const l1 = generateHatchLinesForMask(mask, gw, gh, {
+        angleDeg,
+        spacingPx,
+        maxGapPx: 1.5,
+        minSpanPx: 2.0,
+        pixelToWorld
+      });
+      const l2 = output === 'cross'
+        ? generateHatchLinesForMask(mask, gw, gh, {
+            angleDeg: angleDeg + 90,
+            spacingPx,
+            maxGapPx: 1.5,
+            minSpanPx: 2.0,
+            pixelToWorld
+          })
+        : [];
+      const all = l1.concat(l2);
+      for (const l of all) {
+        state.doc.lines.push({
+          id: BlkParser.nextId('line'),
+          layer: 'draw',
+          x1: fromCanvasUnit(l.x1, th),
+          y1: fromCanvasUnit(l.y1, th),
+          x2: fromCanvasUnit(l.x2, th),
+          y2: fromCanvasUnit(l.y2, th),
+          move: mv,
+          thousandth: th,
+          ...makeDefaultRadialFields((l.x1 + l.x2) * 0.5, (l.y1 + l.y2) * 0.5)
+        });
+        addedLines++;
+      }
+    } else if (output === 'quads') {
+      const qs = generateHatchBandQuadsForMask(mask, gw, gh, {
+        angleDeg,
+        spacingPx,
+        bandWidthPx: widthPx,
+        minSpanPx: 2.0,
+        pixelToWorld
+      });
+      for (const q of qs) {
+        const safe = BlkParser.sanitizeQuadVertices(q.tl, q.tr, q.br, q.bl);
+        for (const sq of safe) {
+          state.doc.quads.push({
+            id: BlkParser.nextId('quad'),
+            layer: 'draw',
+            tl: { x: fromCanvasUnit(sq.tl.x, th), y: fromCanvasUnit(sq.tl.y, th) },
+            tr: { x: fromCanvasUnit(sq.tr.x, th), y: fromCanvasUnit(sq.tr.y, th) },
+            br: { x: fromCanvasUnit(sq.br.x, th), y: fromCanvasUnit(sq.br.y, th) },
+            bl: { x: fromCanvasUnit(sq.bl.x, th), y: fromCanvasUnit(sq.bl.y, th) },
+            move: mv,
+            thousandth: th,
+            ...makeDefaultRadialFields((sq.tl.x + sq.tr.x + sq.br.x + sq.bl.x) * 0.25, (sq.tl.y + sq.tr.y + sq.br.y + sq.bl.y) * 0.25)
+          });
+          addedQuads++;
+        }
+      }
+    } else if (output === 'solid') {
+      const field = new Float32Array(gw * gh);
+      for (let i = 0; i < gw * gh; i++) field[i] = mask[i] ? 1 : -1;
+      const rawContours = extractMarchingContours(field, gw, gh);
+      const closed = rawContours
+        .filter((c) => c.closed && c.pts.length >= 4)
+        .map((c) => rdpSimplify(c.pts, 0.75))
+        .filter((pts) => pts.length >= 3);
+      const outers = nestClosedContoursWithHoles(closed);
+      for (const grp of outers) {
+        if (grp.area < 4) continue;
+        const bridged = bridgeHolesIntoOuter(grp.pts, grp.holes);
+        const worldPoly = bridged.map((p) => pixelToWorld(p.x, p.y));
+        const qs = triangulatePolygonToQuads(worldPoly);
+        for (const q of qs) {
+          const safe = BlkParser.sanitizeQuadVertices(q[0], q[1], q[2], q[3]);
+          for (const sq of safe) {
+            state.doc.quads.push({
+              id: BlkParser.nextId('quad'),
+              layer: 'draw',
+              tl: { x: fromCanvasUnit(sq.tl.x, th), y: fromCanvasUnit(sq.tl.y, th) },
+              tr: { x: fromCanvasUnit(sq.tr.x, th), y: fromCanvasUnit(sq.tr.y, th) },
+              br: { x: fromCanvasUnit(sq.br.x, th), y: fromCanvasUnit(sq.br.y, th) },
+              bl: { x: fromCanvasUnit(sq.bl.x, th), y: fromCanvasUnit(sq.bl.y, th) },
+              move: mv,
+              thousandth: th,
+              ...makeDefaultRadialFields((sq.tl.x + sq.tr.x + sq.br.x + sq.bl.x) * 0.25, (sq.tl.y + sq.tr.y + sq.br.y + sq.bl.y) * 0.25)
+            });
+            addedQuads++;
+          }
+        }
+      }
+    }
+
+    if (addedLines > 0 || addedQuads > 0) {
+      pushHistory();
+      updateSelectionUI();
+      requestRender();
+      showToast(`Added ${addedLines > 0 ? `${addedLines} shading line(s)` : `${addedQuads} quad(s)`}`);
+    } else {
+      showToast('No fill/hatch primitives generated inside zone', 'warn');
+    }
+  }
+
+  function runMagicWandFill(wx, wy) {
+    if (isLayerLocked('draw')) {
+      showToast('Drawn Art layer is locked', 'warn');
+      return;
+    }
+    const visBase = isLayerVisible('base');
+    const visDraw = isLayerVisible('draw');
+    if (!visBase && !visDraw) return;
+
+    const spanW = canvasW / state.cam.scale;
+    const spanH = canvasH / state.cam.scale;
+    const bMinX = state.cam.x - spanW * 0.5;
+    const bMaxX = state.cam.x + spanW * 0.5;
+    const bMinY = state.cam.y - spanH * 0.5;
+    const bMaxY = state.cam.y + spanH * 0.5;
+
+    const maxGrid = 768;
+    const aspect = canvasW / Math.max(1, canvasH);
+    const gw = aspect >= 1 ? maxGrid : Math.max(128, Math.round(maxGrid * aspect));
+    const gh = aspect >= 1 ? Math.max(128, Math.round(maxGrid / aspect)) : maxGrid;
+    const pxPerWorld = gw / Math.max(1e-6, bMaxX - bMinX);
+
+    const mc = document.createElement('canvas');
+    mc.width = gw;
+    mc.height = gh;
+    const mctx = mc.getContext('2d');
+    mctx.clearRect(0, 0, gw, gh);
+
+    const toPxX = (x) => (x - bMinX) * pxPerWorld;
+    const toPxY = (y) => (y - bMinY) * pxPerWorld;
+    const pixelToWorld = (px, py) => ({
+      x: bMinX + px / pxPerWorld,
+      y: bMinY + py / pxPerWorld
+    });
+
+    const wallPx = Math.max(1.5, state.options.wandGapPx || 2);
+    mctx.strokeStyle = '#ffffff';
+    mctx.fillStyle = '#ffffff';
+    mctx.lineCap = 'round';
+    mctx.lineJoin = 'round';
+    mctx.lineWidth = wallPx;
+
+    mctx.beginPath();
+    for (const l of state.doc.lines) {
+      if (l.layer === 'base' ? !visBase : !visDraw) continue;
+      const pts = getShapePointsCanvas('line', l);
+      mctx.moveTo(toPxX(pts[0].x), toPxY(pts[0].y));
+      mctx.lineTo(toPxX(pts[1].x), toPxY(pts[1].y));
+    }
+    mctx.stroke();
+
+    mctx.beginPath();
+    for (const q of state.doc.quads) {
+      if (q.layer === 'base' ? !visBase : !visDraw) continue;
+      const pts = getShapePointsCanvas('quad', q);
+      mctx.moveTo(toPxX(pts[0].x), toPxY(pts[0].y));
+      mctx.lineTo(toPxX(pts[1].x), toPxY(pts[1].y));
+      mctx.lineTo(toPxX(pts[2].x), toPxY(pts[2].y));
+      mctx.lineTo(toPxX(pts[3].x), toPxY(pts[3].y));
+      mctx.closePath();
+    }
+    mctx.fill();
+
+    for (const c of state.doc.circles) {
+      if (c.layer === 'base' ? !visBase : !visDraw) continue;
+      const pts = getShapePointsCanvas('circle', c);
+      const cc = pts[2];
+      const radPx = Math.abs(pts[1].x - pts[0].x) * 0.5 * pxPerWorld;
+      const sRad = ((c.startAngle - 90) * Math.PI) / 180;
+      const eRad = ((c.endAngle - 90) * Math.PI) / 180;
+      mctx.beginPath();
+      if (Math.abs((c.endAngle - c.startAngle) % 360) < 0.01 && Math.abs(c.endAngle - c.startAngle) >= 359.9) {
+        mctx.arc(toPxX(cc.x), toPxY(cc.y), radPx, 0, Math.PI * 2);
+      } else {
+        mctx.arc(toPxX(cc.x), toPxY(cc.y), radPx, sRad, eRad);
+      }
+      mctx.stroke();
+    }
+
+    const sx = Math.max(0, Math.min(gw - 1, Math.floor(toPxX(wx))));
+    const sy = Math.max(0, Math.min(gh - 1, Math.floor(toPxY(wy))));
+    const data = mctx.getImageData(0, 0, gw, gh).data;
+    const N = gw * gh;
+    const walls = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      if (data[i * 4 + 3] >= 64) walls[i] = 1;
+    }
+
+    const startIdx = sy * gw + sx;
+    if (walls[startIdx]) {
+      showToast('Clicked on an existing line/quad; click inside an open room', 'warn');
+      return;
+    }
+
+    const visited = new Uint8Array(N);
+    const queue = new Int32Array(N);
+    let qHead = 0;
+    let qTail = 0;
+    queue[qTail++] = startIdx;
+    visited[startIdx] = 1;
+    let hitBorder = 0;
+
+    while (qHead < qTail) {
+      const idx = queue[qHead++];
+      const x = idx % gw;
+      const y = (idx / gw) | 0;
+      if (x === 0 || x === gw - 1 || y === 0 || y === gh - 1) {
+        hitBorder++;
+        if (hitBorder > 8) {
+          showToast('Area is not enclosed; close perimeter gaps or raise Gap Bridge', 'warn');
+          return;
+        }
+      }
+      if (x > 0 && !walls[idx - 1] && !visited[idx - 1]) { visited[idx - 1] = 1; queue[qTail++] = idx - 1; }
+      if (x < gw - 1 && !walls[idx + 1] && !visited[idx + 1]) { visited[idx + 1] = 1; queue[qTail++] = idx + 1; }
+      if (y > 0 && !walls[idx - gw] && !visited[idx - gw]) { visited[idx - gw] = 1; queue[qTail++] = idx - gw; }
+      if (y < gh - 1 && !walls[idx + gw] && !visited[idx + gw]) { visited[idx + gw] = 1; queue[qTail++] = idx + gw; }
+    }
+
+    // Slightly dilate filled region by 1px so hatch/fill meets enclosing stroke centerlines cleanly
+    const finalMask = new Uint8Array(visited);
+    for (let y = 1; y < gh - 1; y++) {
+      const row = y * gw;
+      for (let x = 1; x < gw - 1; x++) {
+        const i = row + x;
+        if (visited[i]) continue;
+        if (visited[i - 1] || visited[i + 1] || visited[i - gw] || visited[i + gw]) {
+          finalMask[i] = 1;
+        }
+      }
+    }
+
+    applyMaskFillOrHatch(finalMask, gw, gh, pixelToWorld, pxPerWorld);
+  }
+
+  function commitPolygonFillOrHatch(worldPts) {
+    if (!worldPts || worldPts.length < 3) return;
+    if (isLayerLocked('draw')) {
+      showToast('Drawn Art layer is locked', 'warn');
+      return;
+    }
+    if (state.options.hatchOutput === 'solid') {
+      addPolygonSymmetric(worldPts, 'draw');
+      pushHistory();
+      requestRender();
+      return;
+    }
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of worldPts) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+    const wSpan = Math.max(1e-4, maxX - minX);
+    const hSpan = Math.max(1e-4, maxY - minY);
+    const pad = Math.max(wSpan, hSpan) * 0.04;
+    minX -= pad; maxX += pad; minY -= pad; maxY += pad;
+
+    const maxDim = 512;
+    const asp = (maxX - minX) / (maxY - minY);
+    const gw = asp >= 1 ? maxDim : Math.max(64, Math.round(maxDim * asp));
+    const gh = asp >= 1 ? Math.max(64, Math.round(maxDim / asp)) : maxDim;
+    const pxPerWorld = gw / (maxX - minX);
+
+    const mc = document.createElement('canvas');
+    mc.width = gw;
+    mc.height = gh;
+    const mctx = mc.getContext('2d');
+    mctx.fillStyle = '#ffffff';
+    mctx.beginPath();
+    worldPts.forEach((p, idx) => {
+      const px = (p.x - minX) * pxPerWorld;
+      const py = (p.y - minY) * pxPerWorld;
+      if (idx === 0) mctx.moveTo(px, py);
+      else mctx.lineTo(px, py);
+    });
+    mctx.closePath();
+    mctx.fill();
+
+    const data = mctx.getImageData(0, 0, gw, gh).data;
+    const mask = new Uint8Array(gw * gh);
+    for (let i = 0; i < gw * gh; i++) {
+      if (data[i * 4 + 3] >= 128) mask[i] = 1;
+    }
+    const pixelToWorld = (px, py) => ({
+      x: minX + px / pxPerWorld,
+      y: minY + py / pxPerWorld
+    });
+    applyMaskFillOrHatch(mask, gw, gh, pixelToWorld, pxPerWorld);
+  }
+
+  function sampleCanvasColorOrLumaAtScreen(sx, sy) {
+    // 1. Try sampling directly from the rendered canvas
+    try {
+      const px = Math.max(0, Math.min(canvas.width - 1, Math.round(sx * dpr)));
+      const py = Math.max(0, Math.min(canvas.height - 1, Math.round(sy * dpr)));
+      const d = mainCtx.getImageData(px, py, 1, 1).data;
+      return { r: d[0], g: d[1], b: d[2] };
+    } catch (_) {
+      // 2. file:// fallback if map backdrop tainted canvas: sample active reference image directly
+      const baseImg = getActiveRefImage();
+      if (baseImg) {
+        const w = screenToWorld(sx, sy);
+        const { u, v } = worldToRefNorm(w.x, w.y);
+        if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+          const tc = document.createElement('canvas');
+          tc.width = 1;
+          tc.height = 1;
+          const tctx = tc.getContext('2d');
+          tctx.drawImage(baseImg, u * baseImg.width, v * baseImg.height, 1, 1, 0, 0, 1, 1);
+          const d = tctx.getImageData(0, 0, 1, 1).data;
+          return { r: d[0], g: d[1], b: d[2] };
+        }
+      }
+    }
+    return null;
+  }
+
   function finishPoly(commit, closed = false) {
     if (commit && state.polyPoints.length >= 2) {
       if (state.tool === 'polyline') {
@@ -7037,6 +8413,8 @@
       } else if (state.tool === 'polygon' && state.polyPoints.length >= 3) {
         addPolygonSymmetric(state.polyPoints, 'draw');
         pushHistory();
+      } else if (state.tool === 'hatchfill' && state.polyPoints.length >= 3) {
+        commitPolygonFillOrHatch(state.polyPoints);
       }
     }
     state.polyPoints = [];
@@ -7062,6 +8440,31 @@
     }
 
     if (e.button !== 0) return;
+
+    if (state.eyedropper) {
+      const rgb = sampleCanvasColorOrLumaAtScreen(sx, sy);
+      const edMode = state.eyedropper.mode;
+      state.eyedropper = null;
+      canvas.classList.remove('eyedropper-active');
+      updateCursorForTool();
+      if (rgb) {
+        if (edMode === 'textColor') {
+          if ($('colTextPopover')) $('colTextPopover').value = rgbToHex(rgb.r, rgb.g, rgb.b);
+          if ($('chkTextPopoverColor')) $('chkTextPopoverColor').checked = true;
+          showToast(`Picked color rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`);
+        } else if (edMode === 'hatchDensity') {
+          const lum = (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b) / 255;
+          const nextSp = Math.round((0.004 + lum * 0.028) * 1000) / 1000;
+          state.options.hatchSpacing = nextSp;
+          if ($('rngHatchSpacing')) $('rngHatchSpacing').value = String(nextSp);
+          if ($('lblHatchSpacing')) $('lblHatchSpacing').textContent = nextSp.toFixed(3);
+          showToast(`Sampled brightness (${Math.round(lum * 100)}%) → spacing ${nextSp.toFixed(3)}`);
+        }
+      } else {
+        showToast('Could not sample pixel color here', 'warn');
+      }
+      return;
+    }
 
     const wx = state.pointer.worldX;
     const wy = state.pointer.worldY;
@@ -7219,14 +8622,22 @@
             updateSelectionUI();
             selCleared = true;
           }
-          state.drag = {
-            type: 'marquee',
-            startX: wx,
-            startY: wy,
-            currX: wx,
-            currY: wy,
-            additive: e.shiftKey
-          };
+          if (state.options.marqueeMode === 'lasso') {
+            state.drag = {
+              type: 'lasso',
+              pts: [{ x: wx, y: wy }],
+              additive: e.shiftKey
+            };
+          } else {
+            state.drag = {
+              type: 'marquee',
+              startX: wx,
+              startY: wy,
+              currX: wx,
+              currY: wy,
+              additive: e.shiftKey
+            };
+          }
           if (selCleared) requestViewRender();
           else requestOverlayRender();
         }
@@ -7299,6 +8710,23 @@
         }
         state.polyPoints.push({ x: px, y: py });
         requestRender();
+        break;
+      }
+
+      case 'hatchfill': {
+        if (state.options.hatchInput === 'wand') {
+          runMagicWandFill(wx, wy);
+        } else {
+          if (state.polyPoints.length >= 3) {
+            const first = worldToScreen(state.polyPoints[0].x, state.polyPoints[0].y);
+            if (Math.hypot(sx - first.x, sy - first.y) <= 10) {
+              finishPoly(true);
+              return;
+            }
+          }
+          state.polyPoints.push({ x: px, y: py });
+          requestRender();
+        }
         break;
       }
 
@@ -7385,8 +8813,20 @@
 
     switch (state.drag.type) {
       case 'pan': {
-        state.cam.x = state.drag.origCamX - (sx - state.drag.startSx) / state.cam.scale;
-        state.cam.y = state.drag.origCamY - (sy - state.drag.startSy) / state.cam.scale;
+        const dsx = sx - state.drag.startSx;
+        const dsy = sy - state.drag.startSy;
+        const vr = state.cam.viewRot || 0;
+        if (Math.abs(vr) < 1e-7) {
+          state.cam.x = state.drag.origCamX - dsx / state.cam.scale;
+          state.cam.y = state.drag.origCamY - dsy / state.cam.scale;
+        } else {
+          const cos = Math.cos(vr);
+          const sin = Math.sin(vr);
+          const rx = dsx * cos + dsy * sin;
+          const ry = -dsx * sin + dsy * cos;
+          state.cam.x = state.drag.origCamX - rx / state.cam.scale;
+          state.cam.y = state.drag.origCamY - ry / state.cam.scale;
+        }
         requestPanZoomRender();
         break;
       }
@@ -7547,6 +8987,16 @@
       case 'marquee': {
         state.drag.currX = wx;
         state.drag.currY = wy;
+        requestOverlayRender();
+        break;
+      }
+
+      case 'lasso': {
+        const pts = state.drag.pts;
+        const tail = pts[pts.length - 1];
+        if (Math.hypot(wx - tail.x, wy - tail.y) >= 3 / state.cam.scale) {
+          pts.push({ x: wx, y: wy });
+        }
         requestOverlayRender();
         break;
       }
@@ -7778,43 +9228,123 @@
         ensureGeomCache(milScale, dropCanvas);
         const allowBase = isLayerVisible('base') && !isLayerLocked('base');
         const allowDraw = isLayerVisible('draw') && !isLayerLocked('draw');
+        const filter = state.options.selectFilter || 'all';
         if (allowBase || allowDraw) {
-          const quads = state.doc.quads;
-          const qB = geomCache.quadBounds;
-          const qF = geomCache.quadFlags;
-          for (let i = 0, len = geomCache.quadCount; i < len; i++) {
-            if (qF[i] & 1 ? !allowBase : !allowDraw) continue;
-            const i4 = i * 4;
-            if (qB[i4 + 2] >= minX && qB[i4] <= maxX && qB[i4 + 3] >= minY && qB[i4 + 1] <= maxY) {
-              state.selection.add(quads[i].id);
+          if (filter === 'all' || filter === 'quad') {
+            const quads = state.doc.quads;
+            const qB = geomCache.quadBounds;
+            const qF = geomCache.quadFlags;
+            for (let i = 0, len = geomCache.quadCount; i < len; i++) {
+              if (qF[i] & 1 ? !allowBase : !allowDraw) continue;
+              const i4 = i * 4;
+              if (qB[i4 + 2] >= minX && qB[i4] <= maxX && qB[i4 + 3] >= minY && qB[i4 + 1] <= maxY) {
+                state.selection.add(quads[i].id);
+              }
             }
           }
-          const lines = state.doc.lines;
-          const lB = geomCache.lineBounds;
-          const lF = geomCache.lineFlags;
-          for (let i = 0, len = geomCache.lineCount; i < len; i++) {
-            if (lF[i] & 1 ? !allowBase : !allowDraw) continue;
-            const i4 = i * 4;
-            if (lB[i4 + 2] >= minX && lB[i4] <= maxX && lB[i4 + 3] >= minY && lB[i4 + 1] <= maxY) {
-              state.selection.add(lines[i].id);
+          if (filter === 'all' || filter === 'line') {
+            const lines = state.doc.lines;
+            const lB = geomCache.lineBounds;
+            const lF = geomCache.lineFlags;
+            for (let i = 0, len = geomCache.lineCount; i < len; i++) {
+              if (lF[i] & 1 ? !allowBase : !allowDraw) continue;
+              const i4 = i * 4;
+              if (lB[i4 + 2] >= minX && lB[i4] <= maxX && lB[i4 + 3] >= minY && lB[i4 + 1] <= maxY) {
+                state.selection.add(lines[i].id);
+              }
             }
           }
-          const circles = state.doc.circles;
-          for (let i = 0, len = circles.length; i < len; i++) {
-            const c = circles[i];
-            if (c.layer === 'base' ? !allowBase : !allowDraw) continue;
-            const b = getShapeBoundsCanvas('circle', c);
-            if (b.maxX >= minX && b.minX <= maxX && b.maxY >= minY && b.minY <= maxY) {
-              state.selection.add(c.id);
+          if (filter === 'all' || filter === 'circle') {
+            const circles = state.doc.circles;
+            for (let i = 0, len = circles.length; i < len; i++) {
+              const c = circles[i];
+              if (c.layer === 'base' ? !allowBase : !allowDraw) continue;
+              const b = getShapeBoundsCanvas('circle', c);
+              if (b.maxX >= minX && b.minX <= maxX && b.maxY >= minY && b.minY <= maxY) {
+                state.selection.add(c.id);
+              }
             }
           }
-          const texts = state.doc.texts;
-          for (let i = 0, len = texts.length; i < len; i++) {
-            const t = texts[i];
-            if (t.layer === 'base' ? !allowBase : !allowDraw) continue;
-            const b = getShapeBoundsCanvas('text', t);
-            if (b.maxX >= minX && b.minX <= maxX && b.maxY >= minY && b.minY <= maxY) {
-              state.selection.add(t.id);
+          if (filter === 'all' || filter === 'text') {
+            const texts = state.doc.texts;
+            for (let i = 0, len = texts.length; i < len; i++) {
+              const t = texts[i];
+              if (t.layer === 'base' ? !allowBase : !allowDraw) continue;
+              const b = getShapeBoundsCanvas('text', t);
+              if (b.maxX >= minX && b.minX <= maxX && b.maxY >= minY && b.minY <= maxY) {
+                state.selection.add(t.id);
+              }
+            }
+          }
+        }
+        updateSelectionUI();
+        requestViewRender();
+      } else {
+        requestOverlayRender();
+      }
+    } else if (d.type === 'lasso') {
+      const poly = d.pts;
+      if (poly.length >= 3) {
+        if (!d.additive) state.selection.clear();
+        const allowBase = isLayerVisible('base') && !isLayerLocked('base');
+        const allowDraw = isLayerVisible('draw') && !isLayerLocked('draw');
+        const filter = state.options.selectFilter || 'all';
+        const milScale = getActiveMilUnitScale();
+        const dropCanvas = getPreviewDropCanvas();
+        ensureGeomCache(milScale, dropCanvas);
+        const effFontMult = getTextFontMult();
+        let lMinX = Infinity, lMinY = Infinity, lMaxX = -Infinity, lMaxY = -Infinity;
+        for (const p of poly) {
+          if (p.x < lMinX) lMinX = p.x;
+          if (p.y < lMinY) lMinY = p.y;
+          if (p.x > lMaxX) lMaxX = p.x;
+          if (p.y > lMaxY) lMaxY = p.y;
+        }
+        if (allowBase || allowDraw) {
+          if (filter === 'all' || filter === 'quad') {
+            const quads = state.doc.quads, qC = geomCache.quadCoords, qB = geomCache.quadBounds, qF = geomCache.quadFlags;
+            for (let i = 0, len = geomCache.quadCount; i < len; i++) {
+              if (qF[i] & 1 ? !allowBase : !allowDraw) continue;
+              const b4 = i * 4;
+              if (qB[b4 + 2] < lMinX || qB[b4] > lMaxX || qB[b4 + 3] < lMinY || qB[b4 + 1] > lMaxY) continue;
+              const i8 = i * 8;
+              const cx = (qC[i8] + qC[i8 + 2] + qC[i8 + 4] + qC[i8 + 6]) * 0.25;
+              const cy = (qC[i8 + 1] + qC[i8 + 3] + qC[i8 + 5] + qC[i8 + 7]) * 0.25;
+              if (pointInPolygon(cx, cy, poly) || pointInPolygon(qC[i8], qC[i8 + 1], poly)) {
+                state.selection.add(quads[i].id);
+              }
+            }
+          }
+          if (filter === 'all' || filter === 'line') {
+            const lines = state.doc.lines, lC = geomCache.lineCoords, lB = geomCache.lineBounds, lF = geomCache.lineFlags;
+            for (let i = 0, len = geomCache.lineCount; i < len; i++) {
+              if (lF[i] & 1 ? !allowBase : !allowDraw) continue;
+              const i4 = i * 4;
+              if (lB[i4 + 2] < lMinX || lB[i4] > lMaxX || lB[i4 + 3] < lMinY || lB[i4 + 1] > lMaxY) continue;
+              const mx = (lC[i4] + lC[i4 + 2]) * 0.5;
+              const my = (lC[i4 + 1] + lC[i4 + 3]) * 0.5;
+              if (pointInPolygon(mx, my, poly) || pointInPolygon(lC[i4], lC[i4 + 1], poly) || pointInPolygon(lC[i4 + 2], lC[i4 + 3], poly)) {
+                state.selection.add(lines[i].id);
+              }
+            }
+          }
+          if (filter === 'all' || filter === 'circle') {
+            for (const c of state.doc.circles) {
+              if (c.layer === 'base' ? !allowBase : !allowDraw) continue;
+              const pts = getShapePointsCanvas('circle', c);
+              if (pointInPolygon(pts[2].x, pts[2].y, poly)) state.selection.add(c.id);
+            }
+          }
+          if (filter === 'all' || filter === 'text') {
+            for (const t of state.doc.texts) {
+              if (t.layer === 'base' ? !allowBase : !allowDraw) continue;
+              if (isSoloWtCircleText(t)) {
+                const dc = getWtTextCircleWorld(t, milScale, dropCanvas, effFontMult);
+                if (pointInPolygon(dc.cx, dc.cy, poly)) state.selection.add(t.id);
+              } else {
+                const b = getShapeBoundsCanvas('text', t);
+                if (pointInPolygon((b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5, poly)) state.selection.add(t.id);
+              }
             }
           }
         }
@@ -7849,7 +9379,10 @@
       if (d.points.length >= 2) {
         const simplified = rdpSimplify(d.points, state.options.simplifyTol);
         if (simplified.length >= 2) {
-          addPolylineSymmetric(simplified, state.options.brushMode, state.options.brushWidth, 'draw', { taper: !!state.options.brushTaper });
+          addPolylineSymmetric(simplified, state.options.brushMode, state.options.brushWidth, 'draw', {
+            taper: !!state.options.brushTaper,
+            roundCaps: !!state.options.brushRoundCaps
+          });
           pushHistory();
         }
       }
@@ -7884,7 +9417,7 @@
       }
     }
 
-    if (d.type !== 'pan' && d.type !== 'marquee') {
+    if (d.type !== 'pan' && d.type !== 'marquee' && d.type !== 'lasso') {
       if ((d.type === 'move' || d.type === 'rotate' || d.type === 'scale' || d.type === 'vertex') && !d.moved) {
         return;
       }
@@ -7893,7 +9426,7 @@
   });
 
   canvas.addEventListener('dblclick', (e) => {
-    if (state.tool === 'polyline' || state.tool === 'polygon' || state.tool === 'spline') {
+    if (state.tool === 'polyline' || state.tool === 'polygon' || state.tool === 'spline' || (state.tool === 'hatchfill' && state.options.hatchInput === 'poly')) {
       if (state.polyPoints.length > 2) state.polyPoints.pop();
       finishPoly(true);
     } else if (state.tool === 'select') {
@@ -7910,7 +9443,7 @@
   });
 
   canvas.addEventListener('contextmenu', (e) => {
-    if ((state.tool === 'polyline' || state.tool === 'polygon' || state.tool === 'spline') && state.polyPoints.length > 0) {
+    if ((state.tool === 'polyline' || state.tool === 'polygon' || state.tool === 'spline' || state.tool === 'hatchfill') && state.polyPoints.length > 0) {
       e.preventDefault();
       state.polyPoints.pop();
       requestRender();
@@ -7934,16 +9467,40 @@
   // =========================================================================
   // Text Input Popover
   // =========================================================================
+  function syncTextPopoverModeUI() {
+    const mode = $('selTextPopoverMode')?.value || 'native';
+    const isEditing = !!(state.editingTextTarget && state.editingTextTarget.item);
+    if ($('selTextPopoverMode')) $('selTextPopoverMode').disabled = isEditing;
+    const isNative = isEditing || mode === 'native';
+    if ($('textPopoverSymbolsRow')) $('textPopoverSymbolsRow').hidden = !isNative;
+    if ($('textPopoverColorRow')) $('textPopoverColorRow').hidden = !isNative;
+    if ($('textPopoverFontRow')) $('textPopoverFontRow').hidden = isNative;
+  }
+
   function openTextPopover(sx, sy, wx, wy, existingTextItem) {
     const pop = $('textInputPopover');
     state.editingTextTarget = existingTextItem ? { item: existingTextItem } : { x: wx, y: wy };
+    if (existingTextItem && $('selTextPopoverMode')) $('selTextPopoverMode').value = 'native';
     $('textPopoverInput').value = existingTextItem ? existingTextItem.text : '';
     $('textPopoverSize').value = existingTextItem ? existingTextItem.size : 1;
     $('textPopoverAlign').value = String(existingTextItem ? existingTextItem.align : 0);
-    $('btnTextConfirm').textContent = existingTextItem ? 'Update Text' : 'Place Text';
 
-    pop.style.left = `${Math.min(canvasW - 245, Math.max(10, sx + 8))}px`;
-    pop.style.top = `${Math.min(canvasH - 160, Math.max(10, sy + 8))}px`;
+    const hasCustomColor = !!(existingTextItem && existingTextItem.color && Number.isFinite(existingTextItem.color.r));
+    if ($('chkTextPopoverColor')) $('chkTextPopoverColor').checked = hasCustomColor;
+    if ($('colTextPopover')) {
+      $('colTextPopover').value = hasCustomColor
+        ? rgbToHex(existingTextItem.color.r, existingTextItem.color.g, existingTextItem.color.b)
+        : '#34d399';
+    }
+    const alphaVal = hasCustomColor ? (existingTextItem.color.a ?? 255) : 255;
+    if ($('rngTextPopoverAlpha')) $('rngTextPopoverAlpha').value = String(alphaVal);
+    if ($('lblTextPopoverAlpha')) $('lblTextPopoverAlpha').textContent = formatAlphaPct(alphaVal);
+
+    $('btnTextConfirm').textContent = existingTextItem ? 'Update Text' : 'Place Text';
+    syncTextPopoverModeUI();
+
+    pop.style.left = `${Math.min(canvasW - 304, Math.max(10, sx + 8))}px`;
+    pop.style.top = `${Math.min(canvasH - 250, Math.max(10, sy + 8))}px`;
     pop.hidden = false;
     $('textPopoverInput').focus();
   }
@@ -7953,13 +9510,133 @@
     state.editingTextTarget = null;
   }
 
+  $('selTextPopoverMode')?.addEventListener('change', syncTextPopoverModeUI);
+  $('rngTextPopoverAlpha')?.addEventListener('input', (e) => {
+    if ($('lblTextPopoverAlpha')) $('lblTextPopoverAlpha').textContent = formatAlphaPct(e.target.value);
+  });
+  document.querySelectorAll('[data-insert-sym]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sym = btn.dataset.insertSym || '';
+      const inp = $('textPopoverInput');
+      if (!inp) return;
+      const start = inp.selectionStart ?? inp.value.length;
+      const end = inp.selectionEnd ?? inp.value.length;
+      inp.value = inp.value.slice(0, start) + sym + inp.value.slice(end);
+      inp.focus();
+      inp.setSelectionRange(start + sym.length, start + sym.length);
+    });
+  });
+  $('btnTextPopoverPick')?.addEventListener('click', () => {
+    state.eyedropper = { mode: 'textColor' };
+    canvas.classList.add('eyedropper-active');
+    showToast('Click anywhere on the canvas to sample a color');
+  });
+
+  function commitVectorizedText(textVal, worldX, worldY, sizeVal, alignVal, outMode) {
+    const pxPerLine = 64;
+    const pad = 16;
+    const fontFamily = $('selTextPopoverFont')?.value || 'sans-serif';
+    const weight = $('chkTextPopoverBold')?.checked === false ? '500' : '700';
+    const lines = textVal.split(/\r?\n/).filter(Boolean);
+    if (!lines.length) return false;
+
+    const estW = Math.max(...lines.map((l) => l.length), 1) * pxPerLine * 0.85 + pad * 4;
+    const cw = Math.max(128, Math.min(2048, Math.ceil(estW)));
+    const ch = Math.max(96, Math.min(1024, Math.ceil(lines.length * pxPerLine * 1.3 + pad * 2)));
+
+    const tc = document.createElement('canvas');
+    tc.width = cw;
+    tc.height = ch;
+    const tctx = tc.getContext('2d');
+    tctx.fillStyle = '#ffffff';
+    tctx.fillRect(0, 0, cw, ch);
+    tctx.fillStyle = '#000000';
+    tctx.font = `${weight} ${pxPerLine}px ${fontFamily}`;
+    tctx.textAlign = 'center';
+    tctx.textBaseline = 'middle';
+
+    const totalH = lines.length * pxPerLine * 1.2;
+    const startY = ch * 0.5 - totalH * 0.5 + pxPerLine * 0.6;
+    for (let i = 0; i < lines.length; i++) {
+      tctx.fillText(lines[i], cw * 0.5, startY + i * pxPerLine * 1.2);
+    }
+
+    const imgD = tctx.getImageData(0, 0, cw, ch).data;
+    const bin = new Uint8Array(cw * ch);
+    let minX = cw, maxX = 0, minY = ch, maxY = 0, ink = 0;
+    for (let y = 0; y < ch; y++) {
+      for (let x = 0; x < cw; x++) {
+        const i = y * cw + x;
+        if (imgD[i * 4] < 150) {
+          bin[i] = 1;
+          ink++;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (ink < 6 || maxX <= minX || maxY <= minY) return false;
+
+    const targetH = Math.max(0.05, sizeVal) * WT_TEXT_METRICS.SIZE_SCALE * 0.82;
+    const inkH = Math.max(1, maxY - minY);
+    const inkW = Math.max(1, maxX - minX);
+    const scalePxToWorld = targetH / inkH;
+    const targetW = inkW * scalePxToWorld;
+    const originX = alignVal === 1 ? worldX : (alignVal === -1 ? worldX - targetW : worldX - targetW * 0.5);
+    const originY = worldY - targetH * 0.5;
+    const pxToWorld = (px, py) => ({
+      x: originX + (px - minX) * scalePxToWorld,
+      y: originY + (py - minY) * scalePxToWorld
+    });
+
+    if (outMode === 'vecQuads') {
+      const field = new Float32Array(cw * ch);
+      for (let i = 0; i < cw * ch; i++) field[i] = bin[i] ? 1 : -1;
+      const raw = extractMarchingContours(field, cw, ch);
+      const closed = raw
+        .filter((c) => c.closed && c.pts.length >= 4)
+        .map((c) => rdpSimplify(c.pts, 0.55))
+        .filter((pts) => pts.length >= 3);
+      const outers = nestClosedContoursWithHoles(closed);
+      for (const grp of outers) {
+        if (grp.area < 3) continue;
+        const bridged = bridgeHolesIntoOuter(grp.pts, grp.holes);
+        const wPoly = bridged.map((p) => pxToWorld(p.x, p.y));
+        const qs = triangulatePolygonToQuads(wPoly);
+        for (const q of qs) {
+          const safe = BlkParser.sanitizeQuadVertices(q[0], q[1], q[2], q[3]);
+          for (const sq of safe) addQuadSymmetric(sq.tl, sq.tr, sq.br, sq.bl, 'draw');
+        }
+      }
+    } else {
+      const thinned = thinMaskZhangSuen(bin, cw, ch);
+      pruneSkeletonSpurs(thinned, cw, ch, 2);
+      const chains = extractSkeletonGraphAndMerge(thinned, cw, ch);
+      for (const chItem of chains) {
+        if (chItem.pts.length < 2) continue;
+        const { pts: sm, corners } = smoothPolylineTaubin(chItem.pts, 2, { closed: chItem.closed });
+        const simp = piecewiseRdpSimplify(sm, corners, 0.55, chItem.closed);
+        const wPts = simp.map((p) => pxToWorld(p.x, p.y));
+        addPolylineSymmetric(wPts, 'lines', state.options.brushWidth, 'draw', { closed: chItem.closed });
+      }
+    }
+    return true;
+  }
+
   $('btnTextCancel').addEventListener('click', closeTextPopover);
   $('btnTextConfirm').addEventListener('click', () => {
     const target = state.editingTextTarget;
     if (!target) return;
     const textVal = $('textPopoverInput').value.trim();
-    const sizeVal = parseFloat($('textPopoverSize').value) || 1;
+    const sizeVal = Math.max(0.01, parseFloat($('textPopoverSize').value) || 1);
     const alignVal = parseInt($('textPopoverAlign').value, 10) || 0;
+    const outMode = $('selTextPopoverMode')?.value || 'native';
+    const useColor = !!$('chkTextPopoverColor')?.checked;
+    const rgb = useColor && $('colTextPopover') ? hexToRgb($('colTextPopover').value) : null;
+    const alpha = useColor ? Math.max(10, Math.min(255, parseInt($('rngTextPopoverAlpha')?.value, 10) || 255)) : 255;
+    const colorObj = rgb ? { r: rgb.r, g: rgb.g, b: rgb.b, a: alpha } : null;
 
     if (!textVal) {
       closeTextPopover();
@@ -7970,6 +9647,12 @@
       target.item.text = textVal;
       target.item.size = sizeVal;
       target.item.align = alignVal;
+      target.item.color = colorObj ? { ...colorObj } : null;
+    } else if (outMode === 'vecLines' || outMode === 'vecQuads') {
+      if (!commitVectorizedText(textVal, target.x, target.y, sizeVal, alignVal, outMode)) {
+        showToast('Could not vectorize text; try native WT text', 'warn');
+        return;
+      }
     } else {
       const th = state.options.defaultThousandth;
       const mv = state.options.defaultMove;
@@ -7985,6 +9668,7 @@
           move: mv,
           thousandth: th,
           highlight: false,
+          color: colorObj ? { ...colorObj } : null,
           ...makeDefaultRadialFields(target.x * sx, target.y * sy)
         });
       }
@@ -8015,40 +9699,52 @@
     const pw = w + 2;
     const ph = h + 2;
     const buf = new Uint8Array(pw * ph);
+    const active = new Int32Array(w * h);
+    let activeLen = 0;
+
     for (let y = 0; y < h; y++) {
       const sOff = y * w;
       const dOff = (y + 1) * pw + 1;
-      for (let x = 0; x < w; x++) buf[dOff + x] = srcBin[sOff + x] ? 1 : 0;
+      for (let x = 0; x < w; x++) {
+        if (srcBin[sOff + x]) {
+          const pi = dOff + x;
+          buf[pi] = 1;
+          active[activeLen++] = pi;
+        }
+      }
     }
 
     const toClear = [];
-    for (let iter = 0; iter < 96; iter++) {
+    for (let iter = 0; iter < 96 && activeLen > 0; iter++) {
       let changed = false;
       for (let step = 0; step < 2; step++) {
         toClear.length = 0;
-        for (let y = 1; y <= h; y++) {
-          for (let x = 1; x <= w; x++) {
-            const i = y * pw + x;
-            if (!buf[i]) continue;
-            const p2 = buf[i - pw], p3 = buf[i - pw + 1], p4 = buf[i + 1], p5 = buf[i + pw + 1];
-            const p6 = buf[i + pw], p7 = buf[i + pw - 1], p8 = buf[i - 1], p9 = buf[i - pw - 1];
-            const B = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
-            if (B < 2 || B > 6) continue;
-            const A =
-              (!p2 && p3 ? 1 : 0) + (!p3 && p4 ? 1 : 0) + (!p4 && p5 ? 1 : 0) + (!p5 && p6 ? 1 : 0) +
-              (!p6 && p7 ? 1 : 0) + (!p7 && p8 ? 1 : 0) + (!p8 && p9 ? 1 : 0) + (!p9 && p2 ? 1 : 0);
-            if (A !== 1) continue;
-            if (step === 0) {
-              if (p2 * p4 * p6 !== 0 || p4 * p6 * p8 !== 0) continue;
-            } else {
-              if (p2 * p4 * p8 !== 0 || p2 * p6 * p8 !== 0) continue;
-            }
-            toClear.push(i);
+        for (let k = 0; k < activeLen; k++) {
+          const i = active[k];
+          if (!buf[i]) continue;
+          const p2 = buf[i - pw], p3 = buf[i - pw + 1], p4 = buf[i + 1], p5 = buf[i + pw + 1];
+          const p6 = buf[i + pw], p7 = buf[i + pw - 1], p8 = buf[i - 1], p9 = buf[i - pw - 1];
+          const B = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
+          if (B < 2 || B > 6) continue;
+          const A =
+            (!p2 && p3 ? 1 : 0) + (!p3 && p4 ? 1 : 0) + (!p4 && p5 ? 1 : 0) + (!p5 && p6 ? 1 : 0) +
+            (!p6 && p7 ? 1 : 0) + (!p7 && p8 ? 1 : 0) + (!p8 && p9 ? 1 : 0) + (!p9 && p2 ? 1 : 0);
+          if (A !== 1) continue;
+          if (step === 0) {
+            if (p2 * p4 * p6 !== 0 || p4 * p6 * p8 !== 0) continue;
+          } else {
+            if (p2 * p4 * p8 !== 0 || p2 * p6 * p8 !== 0) continue;
           }
+          toClear.push(i);
         }
         if (toClear.length > 0) {
           changed = true;
           for (let k = 0; k < toClear.length; k++) buf[toClear[k]] = 0;
+          let writeIdx = 0;
+          for (let k = 0; k < activeLen; k++) {
+            if (buf[active[k]]) active[writeIdx++] = active[k];
+          }
+          activeLen = writeIdx;
         }
       }
       if (!changed) break;
@@ -8064,7 +9760,7 @@
   }
 
   /**
-   * Prune short dead-end twig spurs attached to junctions (leaves true open curves & isolated strokes untouched).
+   * Prune short dead-end twig spurs attached to junctions without ever breaking connected junction spans.
    */
   function pruneSkeletonSpurs(edges, w, h, maxSpurLen) {
     if (!maxSpurLen || maxSpurLen <= 0) return;
@@ -8084,7 +9780,7 @@
 
     let prunedAny = true;
     let passes = 0;
-    while (prunedAny && passes++ < 16) {
+    while (prunedAny && passes++ < 2) {
       prunedAny = false;
       for (let i = 0; i < w * h; i++) deg[i] = edges[i] ? computeDeg(i) : 0;
 
@@ -8093,7 +9789,7 @@
         const twig = [i];
         let prev = -1;
         let curr = i;
-        let hitJunction = false;
+        let junctionPx = -1;
 
         for (let step = 0; step < maxSpurLen; step++) {
           const x = curr % w, y = (curr / w) | 0;
@@ -8108,19 +9804,35 @@
             }
           }
           if (next < 0) break;
-          if (deg[next] >= 3) {
-            hitJunction = true;
+          const liveNextDeg = computeDeg(next);
+          if (liveNextDeg >= 3) {
+            junctionPx = next;
             break;
           }
-          if (deg[next] !== 2) break;
+          if (liveNextDeg !== 2) break;
           twig.push(next);
           prev = curr;
           curr = next;
         }
 
-        if (hitJunction && twig.length <= maxSpurLen) {
-          for (const px of twig) edges[px] = 0;
-          prunedAny = true;
+        if (junctionPx >= 0 && twig.length <= maxSpurLen) {
+          // Only prune if the junction retains >= 2 remaining foreground neighbors outside this twig
+          const jx = junctionPx % w, jy = (junctionPx / w) | 0;
+          let outsideNeighbors = 0;
+          for (let k = 0; k < 8; k++) {
+            const nx = jx + dirs[k][0], ny = jy + dirs[k][1];
+            if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+            const ni = ny * w + nx;
+            if (edges[ni] && twig.indexOf(ni) === -1) outsideNeighbors++;
+          }
+          if (outsideNeighbors >= 2) {
+            for (const px of twig) {
+              edges[px] = 0;
+              deg[px] = 0;
+            }
+            deg[junctionPx] = computeDeg(junctionPx);
+            prunedAny = true;
+          }
         }
       }
     }
@@ -8130,7 +9842,7 @@
    * Extract a topological skeleton graph with clustered Junction Super-Nodes,
    * then merge tangent-aligned crossing branches across X-junctions and T-crossbars.
    */
-  function extractSkeletonGraphAndMerge(edges, w, h) {
+  function extractSkeletonGraphAndMerge(edges, w, h, opts = {}) {
     const N = w * h;
     const dirs = [
       [1, 0], [0, 1], [-1, 0], [0, -1],
@@ -8349,7 +10061,9 @@
     const unmergedTStems = []; // { edgeIdx, atStart, junctionNodeId }
     const consumedEdge = new Uint8Array(rawEdges.length);
 
-    // 5a. Collapse short fused bridges between pairs of degree-3 Y-junctions (acute < 45-deg X-crossings)
+    // 5a. Collapse short fused bridges between pairs of degree-3 Y-junctions (acute >--< X-crossings only; protect H-rungs)
+    const resScale = Math.max(0.5, opts.resScale || 1);
+    const maxBridgeSpan = Math.max(7, Math.min(12, 8 * Math.sqrt(resScale)));
     for (let bi = 0; bi < rawEdges.length; bi++) {
       if (consumedEdge[bi]) continue;
       const be = rawEdges[bi];
@@ -8360,8 +10074,12 @@
       const list2 = nodeInc.get(n2) || [];
       if (list1.length !== 3 || list2.length !== 3) continue;
       if (be.pts.length > 18) continue;
-      const spanDist = Math.hypot(nodes[n1].centroid.x - nodes[n2].centroid.x, nodes[n1].centroid.y - nodes[n2].centroid.y);
-      if (spanDist > 16) continue;
+      const bdxRaw = nodes[n2].centroid.x - nodes[n1].centroid.x;
+      const bdyRaw = nodes[n2].centroid.y - nodes[n1].centroid.y;
+      const spanDist = Math.hypot(bdxRaw, bdyRaw);
+      if (spanDist < 1e-4 || spanDist > maxBridgeSpan) continue;
+      const bdx = bdxRaw / spanDist;
+      const bdy = bdyRaw / spanDist;
 
       const arms1 = list1.filter((inc) => inc.edgeIdx !== bi);
       const arms2 = list2.filter((inc) => inc.edgeIdx !== bi);
@@ -8371,6 +10089,10 @@
       const d11 = edgeOutwardDir(arms1[1].edgeIdx, arms1[1].atStart);
       const d20 = edgeOutwardDir(arms2[0].edgeIdx, arms2[0].atStart);
       const d21 = edgeOutwardDir(arms2[1].edgeIdx, arms2[1].atStart);
+
+      // Require >--< geometry (arms1 point away from bridge, arms2 point outward past n2)
+      if ((d10.x * bdx + d10.y * bdy) > -0.45 || (d11.x * bdx + d11.y * bdy) > -0.45) continue;
+      if ((d20.x * bdx + d20.y * bdy) < 0.45 || (d21.x * bdx + d21.y * bdy) < 0.45) continue;
 
       const sA1 = -(d10.x * d20.x + d10.y * d20.y);
       const sA2 = -(d11.x * d21.x + d11.y * d21.y);
@@ -8683,15 +10405,799 @@
     return outers;
   }
 
+  /**
+   * Resolve working pixel dimensions for tracing with custom, native 1x, or 2x supersampling
+   * while respecting MAX_TRACE_DIM and MAX_TRACE_PIXELS performance guardrails.
+   */
+  function resolveTraceDimensions(img, cropWFrac, cropHFrac) {
+    const resMode = $('selTraceResMode')?.value || 'custom';
+    const sliderMaxDim = parseInt($('rngTraceRes')?.value, 10) || 960;
+    const sw = Math.max(4, cropWFrac * img.width);
+    const sh = Math.max(4, cropHFrac * img.height);
+    const cropAspect = sw / sh;
+    const rawLong = Math.max(sw, sh);
+
+    let targetLong = sliderMaxDim;
+    if (resMode === 'native') targetLong = Math.round(rawLong);
+    else if (resMode === 'supersample2x') targetLong = Math.round(rawLong * 2);
+
+    let capped = targetLong > MAX_TRACE_DIM;
+    const clampedLong = Math.max(32, Math.min(MAX_TRACE_DIM, targetLong));
+    let w, h;
+    if (sw >= sh) {
+      w = clampedLong;
+      h = Math.max(16, Math.round(w / cropAspect));
+    } else {
+      h = clampedLong;
+      w = Math.max(16, Math.round(h * cropAspect));
+    }
+    if (w * h > MAX_TRACE_PIXELS) {
+      const s = Math.sqrt(MAX_TRACE_PIXELS / (w * h));
+      w = Math.max(32, Math.floor(w * s));
+      h = Math.max(16, Math.floor(h * s));
+      capped = true;
+    }
+    const resScale = Math.max(w / cropWFrac, h / cropHFrac) / 640;
+    return { w, h, sw, sh, resScale, resMode, capped };
+  }
+
+  /**
+   * Sample unblurred luminance at higher resolution when source image exceeds working grid.
+   */
+  function sampleUnblurredReference(img, sx, sy, sw, sh, w, h, fallbackRawLum, invert) {
+    const srcLong = Math.max(sw, sh);
+    const workLong = Math.max(w, h);
+    if (srcLong <= workLong * 1.15) {
+      return { rawLum: fallbackRawLum, w, h, scaleX: 1, scaleY: 1 };
+    }
+    const factor = Math.min(2, srcLong / workLong);
+    let hiW = Math.min(MAX_TRACE_DIM, Math.round(w * factor));
+    let hiH = Math.min(MAX_TRACE_DIM, Math.round(h * factor));
+    if (hiW * hiH > MAX_TRACE_PIXELS) {
+      const s = Math.sqrt(MAX_TRACE_PIXELS / (hiW * hiH));
+      hiW = Math.max(w, Math.floor(hiW * s));
+      hiH = Math.max(h, Math.floor(hiH * s));
+    }
+    if (hiW <= w && hiH <= h) {
+      return { rawLum: fallbackRawLum, w, h, scaleX: 1, scaleY: 1 };
+    }
+    const off = document.createElement('canvas');
+    off.width = hiW;
+    off.height = hiH;
+    const octx = off.getContext('2d');
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    octx.drawImage(img, sx, sy, sw, sh, 0, 0, hiW, hiH);
+    const data = octx.getImageData(0, 0, hiW, hiH).data;
+    const n = hiW * hiH;
+    const hiRawLum = new Float32Array(n);
+    const bg = invert ? 0 : 255;
+    for (let i = 0; i < n; i++) {
+      const idx = i * 4;
+      const a = data[idx + 3] / 255;
+      const rC = data[idx] * a + bg * (1 - a);
+      const gC = data[idx + 1] * a + bg * (1 - a);
+      const bC = data[idx + 2] * a + bg * (1 - a);
+      const stdLum = 0.299 * rC + 0.587 * gC + 0.114 * bC;
+      const chromaDark = invert ? Math.max(rC, gC, bC) : Math.min(rC, gC, bC);
+      let l = 0.5 * stdLum + 0.5 * chromaDark;
+      if (invert) l = 255 - l;
+      hiRawLum[i] = l;
+    }
+    return { rawLum: hiRawLum, w: hiW, h: hiH, scaleX: hiW / w, scaleY: hiH / h };
+  }
+
+  /**
+   * Separable edge-preserving bilateral filter to flatten smooth shading gradients into clean cel-shaded regions.
+   */
+  function applyEdgePreservingCelFlatten(lum, alpha, w, h, strength) {
+    const N = w * h;
+    if (!strength || strength <= 0) return new Float32Array(lum);
+
+    const sigmaR = 14 + strength * 7;
+    const invTwoSigR2 = 1 / (2 * sigmaR * sigmaR);
+    const rangeLut = new Float32Array(256);
+    for (let d = 0; d < 256; d++) {
+      rangeLut[d] = Math.exp(-(d * d) * invTwoSigR2);
+    }
+
+    const rad = Math.min(8, 2 + strength * 2);
+    const sigmaS = Math.max(1.5, rad * 0.75);
+    const invTwoSigS2 = 1 / (2 * sigmaS * sigmaS);
+    const spaceW = new Float32Array(rad * 2 + 1);
+    for (let k = -rad; k <= rad; k++) {
+      spaceW[k + rad] = Math.exp(-(k * k) * invTwoSigS2);
+    }
+
+    let cur = new Float32Array(lum);
+    const tmp = new Float32Array(N);
+    const passes = strength >= 3 ? 2 : 1;
+
+    for (let pass = 0; pass < passes; pass++) {
+      // Horizontal pass
+      for (let y = 0; y < h; y++) {
+        const row = y * w;
+        for (let x = 0; x < w; x++) {
+          const i = row + x;
+          if (alpha[i] < 40) { tmp[i] = cur[i]; continue; }
+          const center = cur[i];
+          let sum = 0, wSum = 0;
+          const k0 = Math.max(-rad, -x);
+          const k1 = Math.min(rad, w - 1 - x);
+          for (let k = k0; k <= k1; k++) {
+            const ni = i + k;
+            if (alpha[ni] < 40) continue;
+            const v = cur[ni];
+            const diff = Math.min(255, Math.abs(v - center) | 0);
+            const wt = spaceW[k + rad] * rangeLut[diff];
+            sum += v * wt;
+            wSum += wt;
+          }
+          tmp[i] = wSum > 1e-6 ? sum / wSum : center;
+        }
+      }
+      // Vertical pass
+      for (let y = 0; y < h; y++) {
+        const row = y * w;
+        const k0 = Math.max(-rad, -y);
+        const k1 = Math.min(rad, h - 1 - y);
+        for (let x = 0; x < w; x++) {
+          const i = row + x;
+          if (alpha[i] < 40) { cur[i] = tmp[i]; continue; }
+          const center = tmp[i];
+          let sum = 0, wSum = 0;
+          for (let k = k0; k <= k1; k++) {
+            const ni = i + k * w;
+            if (alpha[ni] < 40) continue;
+            const v = tmp[ni];
+            const diff = Math.min(255, Math.abs(v - center) | 0);
+            const wt = spaceW[k + rad] * rangeLut[diff];
+            sum += v * wt;
+            wSum += wt;
+          }
+          cur[i] = wSum > 1e-6 ? sum / wSum : center;
+        }
+      }
+    }
+    return cur;
+  }
+
+  /**
+   * Quantize luminance into ordered tone bands (0 = empty highlight, 1..N-2 = hatch, N-1 = solid dark)
+   * with optional 3x3 majority smoothing to remove noisy boundary pixels.
+   */
+  function quantizeToneBands(lum, alpha, w, h, thresholds, flattenStrength = 0) {
+    const N = w * h;
+    const numBands = thresholds.length + 1;
+    let bands = new Uint8Array(N);
+
+    for (let i = 0; i < N; i++) {
+      if (alpha[i] < 40) {
+        bands[i] = 0;
+        continue;
+      }
+      const v = lum[i];
+      let b = numBands - 1;
+      for (let t = 0; t < thresholds.length; t++) {
+        if (v >= thresholds[t]) {
+          b = t;
+          break;
+        }
+      }
+      bands[i] = b;
+    }
+
+    if (flattenStrength > 0 && w >= 3 && h >= 3) {
+      const passes = flattenStrength >= 3 ? 2 : 1;
+      const counts = new Uint8Array(numBands);
+      for (let p = 0; p < passes; p++) {
+        const next = new Uint8Array(bands);
+        for (let y = 1; y < h - 1; y++) {
+          const row = y * w;
+          for (let x = 1; x < w - 1; x++) {
+            const i = row + x;
+            if (alpha[i] < 40) continue;
+            counts.fill(0);
+            counts[bands[i - w - 1]]++; counts[bands[i - w]]++; counts[bands[i - w + 1]]++;
+            counts[bands[i - 1]]++;     counts[bands[i]]++;     counts[bands[i + 1]]++;
+            counts[bands[i + w - 1]]++; counts[bands[i + w]]++; counts[bands[i + w + 1]]++;
+            let bestB = bands[i], bestC = counts[bestB];
+            for (let b = 0; b < numBands; b++) {
+              if (counts[b] > bestC) {
+                bestC = counts[b];
+                bestB = b;
+              }
+            }
+            next[i] = bestB;
+          }
+        }
+        bands = next;
+      }
+    }
+    return bands;
+  }
+
+  /**
+   * Sweep parallel lines across a binary mask at angleDeg and emit one line segment per continuous span.
+   */
+  function generateHatchLinesForMask(mask, w, h, opts) {
+    const angleDeg = opts.angleDeg ?? 45;
+    const spacingPx = Math.max(1.0, opts.spacingPx || 3.5);
+    const maxGapPx = opts.maxGapPx ?? 1.5;
+    const minSpanPx = opts.minSpanPx ?? 2.0;
+    const pixelToWorld = opts.pixelToWorld;
+    const phaseOffsetX = opts.phaseOffsetX || 0;
+    const phaseOffsetY = opts.phaseOffsetY || 0;
+
+    const rad = (angleDeg * Math.PI) / 180;
+    const ux = Math.cos(rad);
+    const uy = Math.sin(rad);
+    const nx = -uy;
+    const ny = ux;
+
+    let dMin = Infinity, dMax = -Infinity;
+    for (const [cx, cy] of [[0, 0], [w, 0], [w, h], [0, h]]) {
+      const d = cx * nx + cy * ny;
+      if (d < dMin) dMin = d;
+      if (d > dMax) dMax = d;
+    }
+
+    const phaseOffset = phaseOffsetX * nx + phaseOffsetY * ny;
+    const dStart = Math.ceil((dMin - phaseOffset) / spacingPx) * spacingPx + phaseOffset;
+    const dt = 0.5;
+    const outLines = [];
+
+    for (let d = dStart; d <= dMax; d += spacingPx) {
+      const ox = d * nx;
+      const oy = d * ny;
+      let tMin = -Infinity;
+      let tMax = Infinity;
+
+      if (Math.abs(ux) > 1e-8) {
+        const tx0 = (0 - ox) / ux;
+        const tx1 = (w - ox) / ux;
+        tMin = Math.max(tMin, Math.min(tx0, tx1));
+        tMax = Math.min(tMax, Math.max(tx0, tx1));
+      } else if (ox < 0 || ox >= w) {
+        continue;
+      }
+
+      if (Math.abs(uy) > 1e-8) {
+        const ty0 = (0 - oy) / uy;
+        const ty1 = (h - oy) / uy;
+        tMin = Math.max(tMin, Math.min(ty0, ty1));
+        tMax = Math.min(tMax, Math.max(ty0, ty1));
+      } else if (oy < 0 || oy >= h) {
+        continue;
+      }
+
+      if (tMax - tMin < minSpanPx) continue;
+
+      let active = false;
+      let spanStart = 0;
+      let spanLast = 0;
+
+      for (let t = tMin; t <= tMax + 1e-4; t += dt) {
+        const px = ox + t * ux;
+        const py = oy + t * uy;
+        const ix = Math.floor(px);
+        const iy = Math.floor(py);
+        const inside = ix >= 0 && ix < w && iy >= 0 && iy < h && mask[iy * w + ix] === 1;
+
+        if (inside) {
+          if (!active) {
+            active = true;
+            spanStart = t;
+            spanLast = t;
+          } else {
+            spanLast = t;
+          }
+        } else if (active && (t - spanLast) > maxGapPx) {
+          if (spanLast - spanStart >= minSpanPx) {
+            const pA = pixelToWorld(ox + spanStart * ux, oy + spanStart * uy);
+            const pB = pixelToWorld(ox + spanLast * ux, oy + spanLast * uy);
+            if (Math.hypot(pB.x - pA.x, pB.y - pA.y) >= 1e-6) {
+              outLines.push({ x1: pA.x, y1: pA.y, x2: pB.x, y2: pB.y });
+            }
+          }
+          active = false;
+        }
+      }
+
+      if (active && spanLast - spanStart >= minSpanPx) {
+        const pA = pixelToWorld(ox + spanStart * ux, oy + spanStart * uy);
+        const pB = pixelToWorld(ox + spanLast * ux, oy + spanLast * uy);
+        if (Math.hypot(pB.x - pA.x, pB.y - pA.y) >= 1e-6) {
+          outLines.push({ x1: pA.x, y1: pA.y, x2: pB.x, y2: pB.y });
+        }
+      }
+    }
+
+    return outLines;
+  }
+
+  /**
+   * Fill a dark solid mask using rotated parallel strips merged into minimal CW quads.
+   */
+  function generateSolidRotatedQuadsForMask(mask, w, h, opts) {
+    const angleDeg = opts.angleDeg ?? 45;
+    const stripPx = Math.max(1.2, opts.stripPx || 2.75);
+    const mergeTolPx = opts.mergeTolPx ?? 1.4;
+    const pixelToWorld = opts.pixelToWorld;
+    const phaseOffsetX = opts.phaseOffsetX || 0;
+    const phaseOffsetY = opts.phaseOffsetY || 0;
+
+    const rad = (angleDeg * Math.PI) / 180;
+    const ux = Math.cos(rad);
+    const uy = Math.sin(rad);
+    const nx = -uy;
+    const ny = ux;
+
+    let dMin = Infinity, dMax = -Infinity;
+    for (const [cx, cy] of [[0, 0], [w, 0], [w, h], [0, h]]) {
+      const d = cx * nx + cy * ny;
+      if (d < dMin) dMin = d;
+      if (d > dMax) dMax = d;
+    }
+
+    const phaseOffset = phaseOffsetX * nx + phaseOffsetY * ny;
+    const dStart = Math.ceil((dMin - phaseOffset) / stripPx) * stripPx + phaseOffset;
+    const dt = 0.5;
+    const laneOffset = stripPx * 0.28;
+    const strips = [];
+
+    const sampleAt = (px, py) => {
+      const ix = Math.floor(px);
+      const iy = Math.floor(py);
+      return ix >= 0 && ix < w && iy >= 0 && iy < h && mask[iy * w + ix] === 1;
+    };
+
+    for (let d = dStart; d <= dMax; d += stripPx) {
+      const ox = d * nx;
+      const oy = d * ny;
+      let tMin = -Infinity;
+      let tMax = Infinity;
+
+      if (Math.abs(ux) > 1e-8) {
+        const tx0 = (0 - ox) / ux;
+        const tx1 = (w - ox) / ux;
+        tMin = Math.max(tMin, Math.min(tx0, tx1));
+        tMax = Math.min(tMax, Math.max(tx0, tx1));
+      } else if (ox < -stripPx || ox >= w + stripPx) {
+        continue;
+      }
+
+      if (Math.abs(uy) > 1e-8) {
+        const ty0 = (0 - oy) / uy;
+        const ty1 = (h - oy) / uy;
+        tMin = Math.max(tMin, Math.min(ty0, ty1));
+        tMax = Math.min(tMax, Math.max(ty0, ty1));
+      } else if (oy < -stripPx || oy >= h + stripPx) {
+        continue;
+      }
+
+      if (tMax - tMin < 1.0) continue;
+
+      const spans = [];
+      let active = false;
+      let spanStart = 0;
+      let spanLast = 0;
+
+      for (let t = tMin; t <= tMax + 1e-4; t += dt) {
+        const px = ox + t * ux;
+        const py = oy + t * uy;
+        const c = sampleAt(px, py);
+        const l1 = sampleAt(px - nx * laneOffset, py - ny * laneOffset);
+        const l2 = sampleAt(px + nx * laneOffset, py + ny * laneOffset);
+        const inside = (c && (l1 || l2)) || (l1 && l2) || (stripPx <= 2.0 && c);
+
+        if (inside) {
+          if (!active) {
+            active = true;
+            spanStart = t;
+            spanLast = t;
+          } else {
+            spanLast = t;
+          }
+        } else if (active && (t - spanLast) > 0.9) {
+          if (spanLast - spanStart >= 0.8) {
+            spans.push({ t0: spanStart, t1: spanLast, used: false });
+          }
+          active = false;
+        }
+      }
+      if (active && spanLast - spanStart >= 0.8) {
+        spans.push({ t0: spanStart, t1: spanLast, used: false });
+      }
+      if (spans.length > 0) strips.push({ d, spans });
+    }
+
+    const bleed = 0.16;
+    const outQuads = [];
+
+    for (let si = 0; si < strips.length; si++) {
+      const st = strips[si];
+      for (const sp of st.spans) {
+        if (sp.used) continue;
+        sp.used = true;
+        let d0 = st.d;
+        let d1 = st.d;
+        let curT0 = sp.t0;
+        let curT1 = sp.t1;
+
+        for (let sj = si + 1; sj < strips.length; sj++) {
+          if (strips[sj].d - d1 > stripPx * 1.15) break;
+          let matched = null;
+          for (const cand of strips[sj].spans) {
+            if (cand.used) continue;
+            if (Math.abs(cand.t0 - curT0) <= mergeTolPx && Math.abs(cand.t1 - curT1) <= mergeTolPx &&
+                Math.abs(cand.t0 - sp.t0) <= mergeTolPx * 1.4 && Math.abs(cand.t1 - sp.t1) <= mergeTolPx * 1.4) {
+              matched = cand;
+              break;
+            }
+          }
+          if (!matched) break;
+          matched.used = true;
+          d1 = strips[sj].d;
+          curT0 = (curT0 + matched.t0) * 0.5;
+          curT1 = (curT1 + matched.t1) * 0.5;
+        }
+
+        const dn0 = d0 - stripPx * 0.5 - bleed;
+        const dn1 = d1 + stripPx * 0.5 + bleed;
+        const tn0 = curT0 - bleed;
+        const tn1 = curT1 + bleed;
+
+        const p0 = pixelToWorld(dn0 * nx + tn0 * ux, dn0 * ny + tn0 * uy);
+        const p1 = pixelToWorld(dn0 * nx + tn1 * ux, dn0 * ny + tn1 * uy);
+        const p2 = pixelToWorld(dn1 * nx + tn1 * ux, dn1 * ny + tn1 * uy);
+        const p3 = pixelToWorld(dn1 * nx + tn0 * ux, dn1 * ny + tn0 * uy);
+        outQuads.push(makeNormalizedQuad(p0, p1, p2, p3));
+      }
+    }
+
+    return outQuads;
+  }
+
+  /**
+   * Fill a dark solid mask using vertically merged axis-aligned rectangles.
+   */
+  function generateSolidMergedRectsForMask(mask, w, h, opts) {
+    const cellY = Math.max(1, Math.round(opts.stripPx || 2.5));
+    const pixelToWorld = opts.pixelToWorld;
+    const activeRects = new Map();
+    const completed = [];
+
+    for (let y0 = 0; y0 < h; y0 += cellY) {
+      const y1 = Math.min(h, y0 + cellY);
+      const rowsInBand = y1 - y0;
+      const needVotes = Math.ceil(rowsInBand * 0.5);
+      const nextActive = new Map();
+
+      let x = 0;
+      while (x < w) {
+        let votes = 0;
+        for (let y = y0; y < y1; y++) {
+          if (mask[y * w + x]) votes++;
+        }
+        if (votes < needVotes) {
+          x++;
+          continue;
+        }
+        const runStart = x;
+        x++;
+        while (x < w) {
+          let v2 = 0;
+          for (let y = y0; y < y1; y++) {
+            if (mask[y * w + x]) v2++;
+          }
+          if (v2 < needVotes) break;
+          x++;
+        }
+        const runEnd = x;
+        const key = `${runStart}_${runEnd}`;
+        if (activeRects.has(key)) {
+          const prev = activeRects.get(key);
+          activeRects.delete(key);
+          prev.y1 = y1;
+          nextActive.set(key, prev);
+        } else {
+          nextActive.set(key, { x0: runStart, x1: runEnd, y0, y1 });
+        }
+      }
+
+      for (const rect of activeRects.values()) completed.push(rect);
+      activeRects.clear();
+      for (const [k, v] of nextActive.entries()) activeRects.set(k, v);
+    }
+    for (const rect of activeRects.values()) completed.push(rect);
+
+    const bleed = 0.14;
+    const outQuads = [];
+    for (const r of completed) {
+      const p0 = pixelToWorld(r.x0 - bleed, r.y0 - bleed);
+      const p1 = pixelToWorld(r.x1 + bleed, r.y0 - bleed);
+      const p2 = pixelToWorld(r.x1 + bleed, r.y1 + bleed);
+      const p3 = pixelToWorld(r.x0 - bleed, r.y1 + bleed);
+      outQuads.push(makeNormalizedQuad(p0, p1, p2, p3));
+    }
+    return outQuads;
+  }
+
+  /**
+   * Fill a dark solid mask using Marching Squares contours + hole bridging + triangulated quads.
+   */
+  function generateSolidContourQuadsForMask(mask, w, h, opts) {
+    const pixelToWorld = opts.pixelToWorld;
+    const simplifyPx = Math.max(0.45, opts.simplifyPx || 0.75);
+    const N = w * h;
+    const solidField = new Float32Array(N);
+    let fgCount = 0;
+    for (let i = 0; i < N; i++) {
+      if (mask[i]) {
+        solidField[i] = 1;
+        fgCount++;
+      } else {
+        solidField[i] = -1;
+      }
+    }
+    if (fgCount === 0) return [];
+
+    const contours = extractMarchingContours(solidField, w, h);
+    const closedLoops = [];
+    for (const ch of contours) {
+      if (!ch.closed || ch.pts.length < 4) continue;
+      const { pts: sm, corners } = smoothPolylineTaubin(ch.pts, 2, { closed: true });
+      const simp = piecewiseRdpSimplify(sm, corners, simplifyPx, true);
+      if (simp.length >= 3) closedLoops.push(simp);
+    }
+
+    const outQuads = [];
+    if (closedLoops.length > 0) {
+      const outers = nestClosedContoursWithHoles(closedLoops);
+      for (const item of outers) {
+        const outerWorld = item.pts.map((p) => pixelToWorld(p.x, p.y));
+        const holesWorld = item.holes.map((hPts) => hPts.map((p) => pixelToWorld(p.x, p.y)));
+        const bridged = bridgeHolesIntoOuter(outerWorld, holesWorld);
+        const mergedQuads = triangulatePolygonToQuads(bridged);
+        for (const q of mergedQuads) {
+          outQuads.push(makeNormalizedQuad(q[0], q[1], q[2], q[3]));
+        }
+      }
+    }
+
+    if (outQuads.length === 0) {
+      return generateSolidRotatedQuadsForMask(mask, w, h, opts);
+    }
+    return outQuads;
+  }
+
+  /**
+   * Run the Manga Tone & Hatching pass on a shaded/colored image (single or paired)
+   * and emit sparse/dense hatch lines plus solid dark fill quads.
+   */
+  function computeMangaTonePass(toneImg, outlineMask, outlineW, outlineH, cfg) {
+    const cropAspect = cfg.sw / cfg.sh;
+    const maxToneDim = Math.min(1280, Math.max(640, Math.max(outlineW, outlineH)));
+    let tw, th;
+    if (cfg.sw >= cfg.sh) {
+      tw = Math.max(32, Math.min(maxToneDim, Math.round(outlineW)));
+      th = Math.max(16, Math.round(tw / cropAspect));
+    } else {
+      th = Math.max(32, Math.min(maxToneDim, Math.round(outlineH)));
+      tw = Math.max(16, Math.round(th * cropAspect));
+    }
+
+    const off = document.createElement('canvas');
+    off.width = tw;
+    off.height = th;
+    const octx = off.getContext('2d');
+    octx.clearRect(0, 0, tw, th);
+
+    if (cfg.isPairedTone) {
+      const toneAspect = toneImg.width / (toneImg.height || 1);
+      const tScale = cfg.toneScaleMult || 1;
+      const toneWorldH = cfg.worldH * tScale;
+      const toneWorldW = toneWorldH * toneAspect;
+      const toneUWidth = toneWorldW / (cfg.worldW || 1);
+      const toneVHeight = toneWorldH / (cfg.worldH || 1);
+      const centerU = 0.5 + (cfg.toneOffsetX || 0) / (cfg.worldW || 1);
+      const centerV = 0.5 + (cfg.toneOffsetY || 0) / (cfg.worldH || 1);
+      const dx = ((centerU - toneUWidth * 0.5) - cfg.cx0) / cfg.cropWFrac * tw;
+      const dy = ((centerV - toneVHeight * 0.5) - cfg.cy0) / cfg.cropHFrac * th;
+      const dw = (toneUWidth / cfg.cropWFrac) * tw;
+      const dh = (toneVHeight / cfg.cropHFrac) * th;
+      octx.drawImage(toneImg, dx, dy, dw, dh);
+    } else {
+      octx.drawImage(toneImg, cfg.cx0 * toneImg.width, cfg.cy0 * toneImg.height, cfg.cropWFrac * toneImg.width, cfg.cropHFrac * toneImg.height, 0, 0, tw, th);
+    }
+
+    const imgData = octx.getImageData(0, 0, tw, th).data;
+    const tN = tw * th;
+    const tLum = new Float32Array(tN);
+    const tAlpha = new Float32Array(tN);
+    const bg = cfg.invert ? 0 : 255;
+    const gamma = cfg.toneCurve || 1.0;
+
+    for (let i = 0; i < tN; i++) {
+      const idx = i * 4;
+      const a = imgData[idx + 3] / 255;
+      tAlpha[i] = imgData[idx + 3];
+      const rC = imgData[idx] * a + bg * (1 - a);
+      const gC = imgData[idx + 1] * a + bg * (1 - a);
+      const bC = imgData[idx + 2] * a + bg * (1 - a);
+      let l = 0.299 * rC + 0.587 * gC + 0.114 * bC;
+      if (cfg.invert) l = 255 - l;
+      if (Math.abs(gamma - 1) > 1e-3) {
+        l = 255 * Math.pow(Math.max(0, Math.min(1, l / 255)), gamma);
+      }
+      tLum[i] = l;
+    }
+
+    const flatLum = applyEdgePreservingCelFlatten(tLum, tAlpha, tw, th, cfg.flattenStrength);
+    const bands = quantizeToneBands(flatLum, tAlpha, tw, th, cfg.thresholds, cfg.flattenStrength);
+
+    // Project outline mask onto tone grid for optional outline clearance clipping
+    const outlineProjMask = new Uint8Array(tN);
+    const clipMask = new Uint8Array(tN);
+    let hasOutline = false;
+    if (outlineMask && outlineW > 0 && outlineH > 0) {
+      if (outlineW === tw && outlineH === th) {
+        for (let i = 0; i < tN; i++) {
+          if (outlineMask[i]) {
+            outlineProjMask[i] = 1;
+            hasOutline = true;
+          }
+        }
+      } else {
+        for (let ty = 0; ty < th; ty++) {
+          const oy0 = Math.floor((ty * outlineH) / th);
+          const oy1 = Math.max(oy0 + 1, Math.ceil(((ty + 1) * outlineH) / th));
+          for (let tx = 0; tx < tw; tx++) {
+            const ox0 = Math.floor((tx * outlineW) / tw);
+            const ox1 = Math.max(ox0 + 1, Math.ceil(((tx + 1) * outlineW) / tw));
+            let hit = 0;
+            for (let oy = oy0; oy < oy1 && !hit; oy++) {
+              const row = oy * outlineW;
+              for (let ox = ox0; ox < ox1; ox++) {
+                if (outlineMask[row + ox]) { hit = 1; break; }
+              }
+            }
+            if (hit) {
+              outlineProjMask[ty * tw + tx] = 1;
+              hasOutline = true;
+            }
+          }
+        }
+      }
+    }
+
+    const refScale = Math.max(tw / cfg.cropWFrac, th / cfg.cropHFrac) / 640;
+    if (cfg.clipOutlines && hasOutline) {
+      const invOut = new Uint8Array(tN);
+      for (let i = 0; i < tN; i++) invOut[i] = outlineProjMask[i] ? 0 : 1;
+      const dist = computeExactEDT(invOut, tw, th);
+      const effMargin = Math.max(0.5, (cfg.outlineMarginPx || 1.5) * refScale);
+      for (let i = 0; i < tN; i++) {
+        if (dist[i] <= effMargin) clipMask[i] = 1;
+      }
+    }
+
+    const tonePixelToWorld = (px, py) => cfg.pixelToWorld((px / tw) * outlineW, (py / th) * outlineH);
+    const phaseOffsetX = cfg.cx0 * (tw / cfg.cropWFrac);
+    const phaseOffsetY = cfg.cy0 * (th / cfg.cropHFrac);
+
+    const hatchLines = [];
+    const bandMask = new Uint8Array(tN);
+    const numBands = cfg.thresholds.length + 1;
+
+    for (let b = 1; b < numBands - 1; b++) {
+      let count = 0;
+      for (let i = 0; i < tN; i++) {
+        const hit = bands[i] === b && !clipMask[i];
+        bandMask[i] = hit ? 1 : 0;
+        if (hit) count++;
+      }
+      if (count === 0) continue;
+      const spacingPx = Math.max(1.1, (cfg.spacings[b - 1] || 3.5) * refScale);
+      const linesA = generateHatchLinesForMask(bandMask, tw, th, {
+        angleDeg: cfg.angleDeg,
+        spacingPx,
+        maxGapPx: Math.max(1.2, 1.5 * refScale),
+        minSpanPx: Math.max(1.5, 2.0 * refScale),
+        pixelToWorld: tonePixelToWorld,
+        phaseOffsetX,
+        phaseOffsetY
+      });
+      for (const l of linesA) hatchLines.push(l);
+
+      if (cfg.crossHatch && b === numBands - 2) {
+        const linesB = generateHatchLinesForMask(bandMask, tw, th, {
+          angleDeg: cfg.angleDeg + 90,
+          spacingPx: spacingPx * 1.15,
+          maxGapPx: Math.max(1.2, 1.5 * refScale),
+          minSpanPx: Math.max(1.5, 2.0 * refScale),
+          pixelToWorld: tonePixelToWorld,
+          phaseOffsetX,
+          phaseOffsetY
+        });
+        for (const l of linesB) hatchLines.push(l);
+      }
+    }
+
+    const solidQuads = [];
+    const solidBand = numBands - 1;
+    let solidCount = 0;
+    for (let i = 0; i < tN; i++) {
+      const hit = bands[i] === solidBand;
+      bandMask[i] = hit ? 1 : 0;
+      if (hit) solidCount++;
+    }
+    if (solidCount > 0) {
+      if (cfg.solidStyle === 'none') {
+        const denseSp = Math.max(1.1, (cfg.spacings[cfg.spacings.length - 1] || 2.2) * 0.72 * refScale);
+        const solidHatch = generateHatchLinesForMask(bandMask, tw, th, {
+          angleDeg: cfg.angleDeg,
+          spacingPx: denseSp,
+          maxGapPx: Math.max(1.2, 1.4 * refScale),
+          minSpanPx: Math.max(1.2, 1.6 * refScale),
+          pixelToWorld: tonePixelToWorld,
+          phaseOffsetX,
+          phaseOffsetY
+        });
+        for (const l of solidHatch) hatchLines.push(l);
+      } else if (cfg.solidStyle === 'mergedRects') {
+        const rects = generateSolidMergedRectsForMask(bandMask, tw, th, {
+          stripPx: Math.max(1.5, (cfg.solidStripPx || 2.75) * refScale),
+          pixelToWorld: tonePixelToWorld
+        });
+        for (const q of rects) solidQuads.push(q);
+      } else if (cfg.solidStyle === 'contourQuads') {
+        const cQuads = generateSolidContourQuadsForMask(bandMask, tw, th, {
+          angleDeg: cfg.angleDeg,
+          stripPx: Math.max(1.5, (cfg.solidStripPx || 2.75) * refScale),
+          simplifyPx: Math.max(0.5, (cfg.simplifyPx || 0.65) * (tw / outlineW)),
+          pixelToWorld: tonePixelToWorld,
+          phaseOffsetX,
+          phaseOffsetY
+        });
+        for (const q of cQuads) solidQuads.push(q);
+      } else {
+        const rotQuads = generateSolidRotatedQuadsForMask(bandMask, tw, th, {
+          angleDeg: cfg.angleDeg,
+          stripPx: Math.max(1.5, (cfg.solidStripPx || 2.75) * refScale),
+          mergeTolPx: Math.max(1.2, 1.4 * refScale),
+          pixelToWorld: tonePixelToWorld,
+          phaseOffsetX,
+          phaseOffsetY
+        });
+        for (const q of rotQuads) solidQuads.push(q);
+      }
+    }
+
+    return { hatchLines, solidQuads, bands, tw, th, outlineProjMask };
+  }
+
   function computeImageVectorTrace(opts = {}) {
     const r = state.refImage;
-    if (!r.img) return { lines: [], quads: [], maskCanvas: null };
+    const primaryImg = r.img;
+    const pairedToneImg = state.toneImage.img;
+    const activeOutlineImg = primaryImg || pairedToneImg;
+    if (!activeOutlineImg) {
+      return {
+        lines: [],
+        quads: [],
+        maskCanvas: null,
+        meta: { outlines: 0, hatch: 0, solid: 0, gridW: 0, gridH: 0, capped: false }
+      };
+    }
     const needMask = !!opts.needMask;
 
-    const mode = $('selTraceMode').value; // 'centerline' | 'hybrid' | 'marching' | 'canny'
+    const mode = $('selTraceMode').value; // 'centerline' | 'hybrid' | 'marching' | 'canny' | 'manga'
+    const mangaOutlineOpt = $('selMangaOutline')?.value || 'centerline';
+    const effectiveMode = mode === 'manga' ? mangaOutlineOpt : mode;
     const sens = parseFloat($('rngTraceSens').value) || 72; // 5..99
     const contrastBoost = parseFloat($('rngTraceContrast').value) || 1.6; // 1..4
-    const maxDim = parseInt($('rngTraceRes').value, 10) || 640;
     const simplifyPx = parseFloat($('rngTraceSimplify').value) || 0.65;
     const minChainLen = parseInt($('rngTraceMinLen').value, 10) || 3;
     const spurMaxLen = parseInt($('rngTraceSpur')?.value, 10);
@@ -8711,132 +11217,12 @@
     const cropWFrac = cx1 - cx0;
     const cropHFrac = cy1 - cy0;
 
-    const sx = cx0 * r.img.width;
-    const sy = cy0 * r.img.height;
-    const sw = Math.max(4, cropWFrac * r.img.width);
-    const sh = Math.max(4, cropHFrac * r.img.height);
+    const sx = cx0 * activeOutlineImg.width;
+    const sy = cy0 * activeOutlineImg.height;
+    const dimInfo = resolveTraceDimensions(activeOutlineImg, cropWFrac, cropHFrac);
+    const { w, h, sw, sh, resScale, capped } = dimInfo;
 
-    const cropAspect = sw / sh;
-    let w, h;
-    if (sw >= sh) {
-      w = Math.max(32, Math.min(maxDim, Math.round(maxDim)));
-      h = Math.max(16, Math.round(w / cropAspect));
-    } else {
-      h = Math.max(32, Math.min(maxDim, Math.round(maxDim)));
-      w = Math.max(16, Math.round(h * cropAspect));
-    }
-
-    const off = document.createElement('canvas');
-    off.width = w;
-    off.height = h;
-    const octx = off.getContext('2d');
-    octx.drawImage(r.img, sx, sy, sw, sh, 0, 0, w, h);
-    const imgData = octx.getImageData(0, 0, w, h).data;
-
-    const N = w * h;
-    const rawLum = new Float32Array(N);
-    const alpha = new Float32Array(N);
-    const hist = new Uint32Array(256);
-    let sumLum = 0;
-
-    for (let i = 0; i < N; i++) {
-      const idx = i * 4;
-      const a = imgData[idx + 3] / 255;
-      alpha[i] = imgData[idx + 3];
-      const bg = invert ? 0 : 255;
-      const rC = imgData[idx] * a + bg * (1 - a);
-      const gC = imgData[idx + 1] * a + bg * (1 - a);
-      const bC = imgData[idx + 2] * a + bg * (1 - a);
-      const stdLum = 0.299 * rC + 0.587 * gC + 0.114 * bC;
-      const chromaDark = invert ? Math.max(rC, gC, bC) : Math.min(rC, gC, bC);
-      let l = 0.5 * stdLum + 0.5 * chromaDark;
-      if (invert) l = 255 - l;
-      rawLum[i] = l;
-      sumLum += l;
-      hist[Math.max(0, Math.min(255, Math.round(l)))]++;
-    }
-
-    const meanLum = sumLum / (N || 1);
-    let sumAll = 0;
-    for (let t = 0; t < 256; t++) sumAll += t * hist[t];
-    let sumB = 0, wB = 0, maxVar = -1, otsuThresh = 160;
-    for (let t = 0; t < 256; t++) {
-      wB += hist[t];
-      if (wB === 0) continue;
-      const wF = N - wB;
-      if (wF === 0) break;
-      sumB += t * hist[t];
-      const mB = sumB / wB;
-      const mF = (sumAll - sumB) / wF;
-      const between = wB * wF * (mB - mF) * (mB - mF);
-      if (between > maxVar) {
-        maxVar = between;
-        otsuThresh = t;
-      }
-    }
-
-    const lum = new Float32Array(N);
-    for (let i = 0; i < N; i++) {
-      lum[i] = Math.max(0, Math.min(255, (rawLum[i] - meanLum) * contrastBoost + meanLum));
-    }
-
-    const smooth = new Float32Array(N);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const i = y * w + x;
-        if (x === 0 || x === w - 1 || y === 0 || y === h - 1) {
-          smooth[i] = lum[i];
-        } else {
-          smooth[i] =
-            (lum[i - w - 1] + 2 * lum[i - w] + lum[i - w + 1] +
-             2 * lum[i - 1] + 4 * lum[i] + 2 * lum[i + 1] +
-             lum[i + w - 1] + 2 * lum[i + w] + lum[i + w + 1]) / 16;
-        }
-      }
-    }
-
-    const stride = w + 1;
-    const bgSumIntegral = new Float64Array((w + 1) * (h + 1));
-    const bgCntIntegral = new Uint32Array((w + 1) * (h + 1));
-    let globalBgSum = 0, globalBgCnt = 0;
-
-    for (let y = 1; y <= h; y++) {
-      let rSum = 0, rCnt = 0;
-      for (let x = 1; x <= w; x++) {
-        const v = smooth[(y - 1) * w + (x - 1)];
-        if (v >= otsuThresh) {
-          rSum += v;
-          rCnt++;
-          globalBgSum += v;
-          globalBgCnt++;
-        }
-        const idx = y * stride + x;
-        bgSumIntegral[idx] = bgSumIntegral[idx - stride] + rSum;
-        bgCntIntegral[idx] = bgCntIntegral[idx - stride] + rCnt;
-      }
-    }
-    const globalBgMean = globalBgCnt > 0 ? globalBgSum / globalBgCnt : 240;
-
-    function getLocalBgLevel(cx, cy, rad) {
-      const x0 = Math.max(0, cx - rad);
-      const y0 = Math.max(0, cy - rad);
-      const x1 = Math.min(w, cx + rad + 1);
-      const y1 = Math.min(h, cy + rad + 1);
-      const cnt =
-        bgCntIntegral[y1 * stride + x1] -
-        bgCntIntegral[y0 * stride + x1] -
-        bgCntIntegral[y1 * stride + x0] +
-        bgCntIntegral[y0 * stride + x0];
-      if (cnt < 8) return globalBgMean;
-      const sum =
-        bgSumIntegral[y1 * stride + x1] -
-        bgSumIntegral[y0 * stride + x1] -
-        bgSumIntegral[y1 * stride + x0] +
-        bgSumIntegral[y0 * stride + x0];
-      return Math.max(globalBgMean * 0.88, sum / cnt);
-    }
-
-    const imgAspect = r.img.width / (r.img.height || 1);
+    const imgAspect = activeOutlineImg.width / (activeOutlineImg.height || 1);
     const worldH = r.scale;
     const worldW = worldH * imgAspect;
     const rotRad = (r.rotation * Math.PI) / 180;
@@ -8854,229 +11240,224 @@
       };
     }
 
-    const pxWorldSize = (cropWFrac * worldW) / w;
-    const winRad = Math.max(12, Math.round(Math.min(w, h) / 20));
-    const localMargin = Math.max(4, 68 * Math.pow(1 - sens / 100, 1.35));
-
-    const bin = new Uint8Array(N);
-    const field = new Float32Array(N);
-    const inkRidgeField = new Float32Array(N);
-
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const i = y * w + x;
-        if (alpha[i] < 40) {
-          field[i] = -50;
-          continue;
-        }
-        const bgLevel = getLocalBgLevel(x, y, winRad);
-        const cut = bgLevel - localMargin;
-        const diff = cut - smooth[i];
-        field[i] = diff;
-        if (diff > 0) bin[i] = 1;
-        inkRidgeField[i] = Math.max(0, Math.min(1, (bgLevel - smooth[i]) / Math.max(18, localMargin * 2.2)));
-      }
-    }
-
-    // Bridge single isolated 1px pinholes without bridging genuine parallel strokes
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
-        const i = y * w + x;
-        if (!bin[i]) {
-          if ((bin[i - 1] && bin[i + 1]) && (bin[i - w] && bin[i + w])) bin[i] = 1;
-        }
-      }
-    }
-
     const outLines = [];
     const outQuads = [];
+    const N = w * h;
     const solidMask = new Uint8Array(N);
+    let outlineMaskForManga = null;
+    let skeletonSource = null;
 
-    function emitWorldPolyline(worldPts, closed = false, pixelPtsForEdt = null, edt = null) {
-      if (worldPts.length < 2) return;
-      if (strokeOutput === 'variableInk' && edt && pixelPtsForEdt) {
-        const halfWidths = pixelPtsForEdt.map((p) => {
-          const ix = Math.max(0, Math.min(w - 1, Math.round(p.x - 0.5)));
-          const iy = Math.max(0, Math.min(h - 1, Math.round(p.y - 0.5)));
-          const rPx = Math.max(0.55, edt[iy * w + ix] - 0.45);
-          return Math.max((state.options.brushWidth || 0.004) * 0.2, rPx * pxWorldSize);
-        });
-        const quads = buildMiterRibbonQuads(worldPts, halfWidths, { closed });
-        for (const q of quads) outQuads.push(q);
-      } else if (strokeOutput === 'quadRibbon') {
-        const halfW = (state.options.brushWidth || 0.004) / 2;
-        const quads = buildMiterRibbonQuads(worldPts, halfW, { closed });
-        for (const q of quads) outQuads.push(q);
-      } else {
-        for (let i = 0; i < worldPts.length - 1; i++) {
-          const a = worldPts[i], b = worldPts[i + 1];
-          if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) continue;
-          outLines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+    if (effectiveMode !== 'none') {
+      const off = document.createElement('canvas');
+      off.width = w;
+      off.height = h;
+      const octx = off.getContext('2d');
+      octx.imageSmoothingEnabled = true;
+      octx.imageSmoothingQuality = 'high';
+      octx.drawImage(activeOutlineImg, sx, sy, sw, sh, 0, 0, w, h);
+      const imgData = octx.getImageData(0, 0, w, h).data;
+
+      const rawLum = new Float32Array(N);
+      const alpha = new Float32Array(N);
+      const hist = new Uint32Array(256);
+      let sumLum = 0;
+
+      for (let i = 0; i < N; i++) {
+        const idx = i * 4;
+        const a = imgData[idx + 3] / 255;
+        alpha[i] = imgData[idx + 3];
+        const bg = invert ? 0 : 255;
+        const rC = imgData[idx] * a + bg * (1 - a);
+        const gC = imgData[idx + 1] * a + bg * (1 - a);
+        const bC = imgData[idx + 2] * a + bg * (1 - a);
+        const stdLum = 0.299 * rC + 0.587 * gC + 0.114 * bC;
+        const chromaDark = invert ? Math.max(rC, gC, bC) : Math.min(rC, gC, bC);
+        let l = 0.5 * stdLum + 0.5 * chromaDark;
+        if (invert) l = 255 - l;
+        rawLum[i] = l;
+        sumLum += l;
+        hist[Math.max(0, Math.min(255, Math.round(l)))]++;
+      }
+
+      const hiRef = sampleUnblurredReference(activeOutlineImg, sx, sy, sw, sh, w, h, rawLum, invert);
+
+      const meanLum = sumLum / (N || 1);
+      let sumAll = 0;
+      for (let t = 0; t < 256; t++) sumAll += t * hist[t];
+      let sumB = 0, wB = 0, maxVar = -1, otsuThresh = 160;
+      for (let t = 0; t < 256; t++) {
+        wB += hist[t];
+        if (wB === 0) continue;
+        const wF = N - wB;
+        if (wF === 0) break;
+        sumB += t * hist[t];
+        const mB = sumB / wB;
+        const mF = (sumAll - sumB) / wF;
+        const between = wB * wF * (mB - mF) * (mB - mF);
+        if (between > maxVar) {
+          maxVar = between;
+          otsuThresh = t;
         }
-        if (closed && worldPts.length >= 3) {
-          const a = worldPts[worldPts.length - 1], b = worldPts[0];
-          if (Math.hypot(b.x - a.x, b.y - a.y) >= 1e-6) {
-            outLines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+      }
+
+      const lum = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        lum[i] = Math.max(0, Math.min(255, (rawLum[i] - meanLum) * contrastBoost + meanLum));
+      }
+
+      const smooth = new Float32Array(N);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = y * w + x;
+          if (x === 0 || x === w - 1 || y === 0 || y === h - 1) {
+            smooth[i] = lum[i];
+          } else {
+            smooth[i] =
+              (lum[i - w - 1] + 2 * lum[i - w] + lum[i - w + 1] +
+               2 * lum[i - 1] + 4 * lum[i] + 2 * lum[i + 1] +
+               lum[i + w - 1] + 2 * lum[i + w] + lum[i + w + 1]) / 16;
           }
         }
       }
-    }
 
-    function buildDebugMaskCanvas(thinBin) {
-      if (previewStyle !== 'mask') return null;
-      const mc = document.createElement('canvas');
-      mc.width = w;
-      mc.height = h;
-      const mctx = mc.getContext('2d');
-      const md = mctx.createImageData(w, h);
-      const d = md.data;
-      for (let i = 0; i < N; i++) {
-        const p = i * 4;
-        if (solidMask[i]) {
-          d[p] = 255; d[p + 1] = 175; d[p + 2] = 40; d[p + 3] = 155;
-        } else if (thinBin[i]) {
-          d[p] = 255; d[p + 1] = 60; d[p + 2] = 150; d[p + 3] = 135;
-        }
-      }
-      mctx.putImageData(md, 0, 0);
-      return mc;
-    }
+      const stride = w + 1;
+      const bgSumIntegral = new Float64Array((w + 1) * (h + 1));
+      const bgCntIntegral = new Uint32Array((w + 1) * (h + 1));
+      let globalBgSum = 0, globalBgCnt = 0;
 
-    // -----------------------------------------------------------------------
-    // MODE A: Sub-Pixel Marching Squares Contour Vectorizer ('marching')
-    // -----------------------------------------------------------------------
-    if (mode === 'marching') {
-      const contours = extractMarchingContours(field, w, h);
-      const closedLoops = [];
-      const openChains = [];
-
-      for (const ch of contours) {
-        if (ch.pts.length < Math.max(2, minChainLen)) continue;
-        const { pts: sm, corners } = smoothPolylineTaubin(ch.pts, 3, { closed: ch.closed });
-        const simp = piecewiseRdpSimplify(sm, corners, simplifyPx, ch.closed);
-        if (ch.closed && simp.length >= 3) {
-          closedLoops.push(simp);
-        } else if (simp.length >= 2) {
-          openChains.push({ pts: simp, closed: false });
-        }
-      }
-
-      if (solidStyle === 'fill' && closedLoops.length > 0) {
-        const outers = nestClosedContoursWithHoles(closedLoops);
-        for (const item of outers) {
-          const outerWorld = item.pts.map((p) => pixelToWorld(p.x, p.y));
-          const holesWorld = item.holes.map((hPts) => hPts.map((p) => pixelToWorld(p.x, p.y)));
-          const bridged = bridgeHolesIntoOuter(outerWorld, holesWorld);
-          const mergedQuads = triangulatePolygonToQuads(bridged);
-          for (const q of mergedQuads) {
-            outQuads.push({ tl: q[0], tr: q[1], br: q[2], bl: q[3] });
+      for (let y = 1; y <= h; y++) {
+        let rSum = 0, rCnt = 0;
+        for (let x = 1; x <= w; x++) {
+          const v = smooth[(y - 1) * w + (x - 1)];
+          if (v >= otsuThresh) {
+            rSum += v;
+            rCnt++;
+            globalBgSum += v;
+            globalBgCnt++;
           }
-        }
-        for (const oc of openChains) {
-          emitWorldPolyline(oc.pts.map((p) => pixelToWorld(p.x, p.y)), false);
-        }
-      } else {
-        for (const cl of closedLoops) {
-          const wp = cl.map((p) => pixelToWorld(p.x, p.y));
-          emitWorldPolyline(wp, true);
-        }
-        for (const oc of openChains) {
-          emitWorldPolyline(oc.pts.map((p) => pixelToWorld(p.x, p.y)), false);
+          const idx = y * stride + x;
+          bgSumIntegral[idx] = bgSumIntegral[idx - stride] + rSum;
+          bgCntIntegral[idx] = bgCntIntegral[idx - stride] + rCnt;
         }
       }
+      const globalBgMean = globalBgCnt > 0 ? globalBgSum / globalBgCnt : 240;
 
-      return { lines: outLines, quads: outQuads, maskCanvas: buildDebugMaskCanvas(bin) };
-    }
-
-    // -----------------------------------------------------------------------
-    // MODE B & D: Exact EDT + Topology Graph Centerline ('centerline' & 'hybrid')
-    // MODE C: Canny + Skeleton Topology Graph ('canny')
-    // -----------------------------------------------------------------------
-    const edt = computeExactEDT(bin, w, h);
-    let skeletonSource = bin;
-
-    if (mode === 'hybrid') {
-      // Exact circular morphological opening separates genuine solid shaded shapes from strokes & X-crossings
-      const coreBin = new Uint8Array(N);
-      for (let i = 0; i < N; i++) {
-        if (bin[i] && edt[i] >= solidRadPx) coreBin[i] = 1;
+      function getLocalBgLevel(cx, cy, rad) {
+        const x0 = Math.max(0, cx - rad);
+        const y0 = Math.max(0, cy - rad);
+        const x1 = Math.min(w, cx + rad + 1);
+        const y1 = Math.min(h, cy + rad + 1);
+        const cnt =
+          bgCntIntegral[y1 * stride + x1] -
+          bgCntIntegral[y0 * stride + x1] -
+          bgCntIntegral[y1 * stride + x0] +
+          bgCntIntegral[y0 * stride + x0];
+        if (cnt < 8) return globalBgMean;
+        const sum =
+          bgSumIntegral[y1 * stride + x1] -
+          bgSumIntegral[y0 * stride + x1] -
+          bgSumIntegral[y1 * stride + x0] +
+          bgSumIntegral[y0 * stride + x0];
+        return Math.max(globalBgMean * 0.88, sum / cnt);
       }
 
-      // Discard tiny isolated crossing-diamond core fragments
-      const visitedCore = new Uint8Array(N);
-      const minCoreArea = Math.max(8, Math.round(solidRadPx * solidRadPx * 0.4));
-      const cDirs = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]];
-      for (let i = 0; i < N; i++) {
-        if (!coreBin[i] || visitedCore[i]) continue;
-        const comp = [];
-        const q = [i];
-        visitedCore[i] = 1;
-        while (q.length > 0) {
-          const c = q.pop();
-          comp.push(c);
-          const cx = c % w, cy = (c / w) | 0;
-          for (let k = 0; k < 8; k++) {
-            const nx = cx + cDirs[k][0], ny = cy + cDirs[k][1];
-            if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
-            const ni = ny * w + nx;
-            if (coreBin[ni] && !visitedCore[ni]) {
-              visitedCore[ni] = 1;
-              q.push(ni);
-            }
+      const pxWorldSize = (cropWFrac * worldW) / w;
+      const winRad = Math.max(12, Math.round(Math.min(w, h) / 20));
+      const localMargin = Math.max(4, 68 * Math.pow(1 - sens / 100, 1.35));
+
+      const bin = new Uint8Array(N);
+      const field = new Float32Array(N);
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = y * w + x;
+          if (alpha[i] < 40) {
+            field[i] = -50;
+            continue;
           }
-        }
-        if (comp.length < minCoreArea) {
-          for (const px of comp) coreBin[px] = 0;
+          const bgLevel = getLocalBgLevel(x, y, winRad);
+          const cut = bgLevel - localMargin;
+          const diff = cut - smooth[i];
+          field[i] = diff;
+          if (diff > 0) bin[i] = 1;
         }
       }
 
-      // Reconstruct exact opened solid regions via inverse EDT in O(w*h) while preserving bright interior holes!
-      const invCore = new Uint8Array(N);
-      for (let i = 0; i < N; i++) invCore[i] = coreBin[i] ? 0 : 1;
-      const distFromCore = computeExactEDT(invCore, w, h);
-
-      const strokeThinMask = new Uint8Array(N);
-      const solidField = new Float32Array(N);
-
-      for (let i = 0; i < N; i++) {
-        const isOpened = bin[i] && distFromCore[i] <= solidRadPx + 1.2;
-        if (isOpened) {
-          solidMask[i] = 1;
-        } else if (bin[i]) {
-          strokeThinMask[i] = 1;
-        }
-        solidField[i] = isOpened ? Math.max(0.5, field[i]) : -Math.max(0.5, -field[i]);
-      }
-
-      // Extend thin strokes 1px into solid shapes ONLY at stroke-attachment ports (avoids double rings on isolated eyes!)
+      // Bridge single isolated 1px pinholes without bridging genuine parallel strokes
       for (let y = 1; y < h - 1; y++) {
         for (let x = 1; x < w - 1; x++) {
           const i = y * w + x;
-          if (!solidMask[i]) continue;
-          for (let k = 0; k < 8; k++) {
-            const nx = x + cDirs[k][0], ny = y + cDirs[k][1];
-            const ni = ny * w + nx;
-            if (bin[ni] && !solidMask[ni]) {
-              strokeThinMask[i] = 1;
-              break;
+          if (!bin[i]) {
+            if ((bin[i - 1] && bin[i + 1]) && (bin[i - w] && bin[i + w])) bin[i] = 1;
+          }
+        }
+      }
+
+      function emitWorldPolyline(worldPts, closed = false, pixelPtsForEdt = null, edt = null) {
+        if (worldPts.length < 2) return;
+        if (strokeOutput === 'variableInk' && edt && pixelPtsForEdt) {
+          const rawHw = pixelPtsForEdt.map((p) => {
+            const cx = Math.max(0, Math.min(w - 1.001, p.x - 0.5));
+            const cy = Math.max(0, Math.min(h - 1.001, p.y - 0.5));
+            const x0 = Math.floor(cx), y0 = Math.floor(cy);
+            const x1 = Math.min(w - 1, x0 + 1), y1 = Math.min(h - 1, y0 + 1);
+            const tx = cx - x0, ty = cy - y0;
+            const eVal = (edt[y0 * w + x0] * (1 - tx) + edt[y0 * w + x1] * tx) * (1 - ty) +
+                         (edt[y1 * w + x0] * (1 - tx) + edt[y1 * w + x1] * tx) * ty;
+            const rPx = Math.max(0.55, eVal - 0.45);
+            return Math.max((state.options.brushWidth || 0.004) * 0.2, rPx * pxWorldSize);
+          });
+          // Gentle 3-tap width smoothing for clean tapered strokes
+          const halfWidths = rawHw.map((val, idx) => {
+            if (rawHw.length < 3) return val;
+            if (!closed && (idx === 0 || idx === rawHw.length - 1)) return val;
+            const prev = rawHw[(idx - 1 + rawHw.length) % rawHw.length];
+            const next = rawHw[(idx + 1) % rawHw.length];
+            return 0.2 * prev + 0.6 * val + 0.2 * next;
+          });
+          const quads = buildMiterRibbonQuads(worldPts, halfWidths, { closed });
+          for (const q of quads) outQuads.push(q);
+        } else if (strokeOutput === 'quadRibbon') {
+          const halfW = (state.options.brushWidth || 0.004) / 2;
+          const quads = buildMiterRibbonQuads(worldPts, halfW, { closed });
+          for (const q of quads) outQuads.push(q);
+        } else {
+          for (let i = 0; i < worldPts.length - 1; i++) {
+            const a = worldPts[i], b = worldPts[i + 1];
+            if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) continue;
+            outLines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+          }
+          if (closed && worldPts.length >= 3) {
+            const a = worldPts[worldPts.length - 1], b = worldPts[0];
+            if (Math.hypot(b.x - a.x, b.y - a.y) >= 1e-6) {
+              outLines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y });
             }
           }
         }
       }
 
-      // Extract & emit hole-preserved solid filled regions
-      const solidContours = extractMarchingContours(solidField, w, h);
-      const solidClosed = [];
-      for (const sc of solidContours) {
-        if (sc.pts.length < Math.max(4, minChainLen)) continue;
-        const { pts: sm, corners } = smoothPolylineTaubin(sc.pts, 3, { closed: true });
-        const simp = piecewiseRdpSimplify(sm, corners, Math.max(0.45, simplifyPx), true);
-        if (simp.length >= 3) solidClosed.push(simp);
-      }
+      // ---------------------------------------------------------------------
+      // MODE A: Sub-Pixel Marching Squares Contour Vectorizer ('marching')
+      // ---------------------------------------------------------------------
+      if (effectiveMode === 'marching') {
+        const contours = extractMarchingContours(field, w, h);
+        const closedLoops = [];
+        const openChains = [];
 
-      if (solidClosed.length > 0) {
-        if (solidStyle === 'fill') {
-          const outers = nestClosedContoursWithHoles(solidClosed);
+        for (const ch of contours) {
+          if (ch.pts.length < Math.max(2, minChainLen)) continue;
+          const { pts: sm, corners } = smoothPolylineTaubin(ch.pts, 2, { closed: ch.closed });
+          const snapped = snapChainToHighResEdge(sm, hiRef.rawLum, hiRef.w, hiRef.h, hiRef.scaleX, hiRef.scaleY, corners, ch.closed);
+          const simp = piecewiseRdpSimplify(snapped, corners, simplifyPx, ch.closed);
+          if (ch.closed && simp.length >= 3) {
+            closedLoops.push(simp);
+          } else if (simp.length >= 2) {
+            openChains.push({ pts: simp, closed: false });
+          }
+        }
+
+        if (solidStyle === 'fill' && closedLoops.length > 0) {
+          const outers = nestClosedContoursWithHoles(closedLoops);
           for (const item of outers) {
             const outerWorld = item.pts.map((p) => pixelToWorld(p.x, p.y));
             const holesWorld = item.holes.map((hPts) => hPts.map((p) => pixelToWorld(p.x, p.y)));
@@ -9086,264 +11467,984 @@
               outQuads.push({ tl: q[0], tr: q[1], br: q[2], bl: q[3] });
             }
           }
+          for (const oc of openChains) {
+            emitWorldPolyline(oc.pts.map((p) => pixelToWorld(p.x, p.y)), false);
+          }
         } else {
-          for (const scPts of solidClosed) {
-            emitWorldPolyline(scPts.map((p) => pixelToWorld(p.x, p.y)), true);
+          for (const cl of closedLoops) {
+            emitWorldPolyline(cl.map((p) => pixelToWorld(p.x, p.y)), true);
+          }
+          for (const oc of openChains) {
+            emitWorldPolyline(oc.pts.map((p) => pixelToWorld(p.x, p.y)), false);
           }
         }
+
+        return {
+          lines: outLines,
+          quads: outQuads,
+          maskCanvas: needMask ? buildSimpleMaskCanvas(bin, solidMask, w, h, previewStyle) : null,
+          meta: { outlines: outLines.length + outQuads.length, hatch: 0, solid: 0, gridW: w, gridH: h, capped }
+        };
       }
 
-      skeletonSource = strokeThinMask;
-    }
+      // ---------------------------------------------------------------------
+      // MODE B & D: Exact EDT + Topology Graph Centerline ('centerline' & 'hybrid')
+      // MODE C: Canny + Skeleton Topology Graph ('canny')
+      // ---------------------------------------------------------------------
+      const edt = computeExactEDT(bin, w, h);
+      skeletonSource = bin;
 
-    let edges;
-    if (mode === 'canny') {
-      edges = new Uint8Array(N);
-      const mag = new Float32Array(N);
-      const dir = new Uint8Array(N);
-      for (let y = 1; y < h - 1; y++) {
-        for (let x = 1; x < w - 1; x++) {
-          const i = y * w + x;
-          const gxL = -smooth[i - w - 1] + smooth[i - w + 1] - 2 * smooth[i - 1] + 2 * smooth[i + 1] - smooth[i + w - 1] + smooth[i + w + 1];
-          const gyL = -smooth[i - w - 1] - 2 * smooth[i - w] - smooth[i - w + 1] + smooth[i + w - 1] + 2 * smooth[i + w] + smooth[i + w + 1];
-          const gxA = -alpha[i - w - 1] + alpha[i - w + 1] - 2 * alpha[i - 1] + 2 * alpha[i + 1] - alpha[i + w - 1] + alpha[i + w + 1];
-          const gyA = -alpha[i - w - 1] - 2 * alpha[i - w] - alpha[i - w + 1] + alpha[i + w - 1] + 2 * alpha[i + w] + alpha[i + w + 1];
-          const mL = Math.hypot(gxL, gyL) * 0.25;
-          const mA = Math.hypot(gxA, gyA) * 0.25;
-          mag[i] = Math.max(mL, mA);
-          const gx = mL >= mA ? gxL : gxA;
-          const gy = mL >= mA ? gyL : gyA;
-          let ang = (Math.atan2(gy, gx) * 180) / Math.PI;
-          if (ang < 0) ang += 180;
-          if (ang < 22.5 || ang >= 157.5) dir[i] = 0;
-          else if (ang < 67.5) dir[i] = 1;
-          else if (ang < 112.5) dir[i] = 2;
-          else dir[i] = 3;
+      if (effectiveMode === 'hybrid') {
+        const coreBin = new Uint8Array(N);
+        for (let i = 0; i < N; i++) {
+          if (bin[i] && edt[i] >= solidRadPx) coreBin[i] = 1;
         }
-      }
 
-      const highThresh = Math.max(1.5, 140 * Math.pow(1 - sens / 100, 1.8));
-      const lowThresh = highThresh * 0.38;
-      const nms = new Uint8Array(N);
-      const strongQueue = [];
-      for (let y = 1; y < h - 1; y++) {
-        for (let x = 1; x < w - 1; x++) {
-          const i = y * w + x;
-          const m = mag[i];
-          if (m < lowThresh) continue;
-          const d = dir[i];
-          const n1 = d === 0 ? mag[i - 1] : d === 1 ? mag[i - w + 1] : d === 2 ? mag[i - w] : mag[i - w - 1];
-          const n2 = d === 0 ? mag[i + 1] : d === 1 ? mag[i + w - 1] : d === 2 ? mag[i + w] : mag[i + w + 1];
-          if (m >= n1 && m >= n2) {
-            if (m >= highThresh) {
-              nms[i] = 2;
-              strongQueue.push(i);
-            } else {
-              nms[i] = 1;
+        const visitedCore = new Uint8Array(N);
+        const minCoreArea = Math.max(8, Math.round(solidRadPx * solidRadPx * 0.4));
+        const cDirs = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]];
+        for (let i = 0; i < N; i++) {
+          if (!coreBin[i] || visitedCore[i]) continue;
+          const comp = [];
+          const q = [i];
+          visitedCore[i] = 1;
+          while (q.length > 0) {
+            const c = q.pop();
+            comp.push(c);
+            const cx = c % w, cy = (c / w) | 0;
+            for (let k = 0; k < 8; k++) {
+              const nx = cx + cDirs[k][0], ny = cy + cDirs[k][1];
+              if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+              const ni = ny * w + nx;
+              if (coreBin[ni] && !visitedCore[ni]) {
+                visitedCore[ni] = 1;
+                q.push(ni);
+              }
+            }
+          }
+          if (comp.length < minCoreArea) {
+            for (const px of comp) coreBin[px] = 0;
+          }
+        }
+
+        const invCore = new Uint8Array(N);
+        for (let i = 0; i < N; i++) invCore[i] = coreBin[i] ? 0 : 1;
+        const distFromCore = computeExactEDT(invCore, w, h);
+
+        const strokeThinMask = new Uint8Array(N);
+        const solidField = new Float32Array(N);
+
+        for (let i = 0; i < N; i++) {
+          const isOpened = bin[i] && distFromCore[i] <= solidRadPx + 1.2;
+          if (isOpened) {
+            solidMask[i] = 1;
+          } else if (bin[i]) {
+            strokeThinMask[i] = 1;
+          }
+          solidField[i] = isOpened ? Math.max(0.5, field[i]) : -Math.max(0.5, -field[i]);
+        }
+
+        for (let y = 1; y < h - 1; y++) {
+          for (let x = 1; x < w - 1; x++) {
+            const i = y * w + x;
+            if (!solidMask[i]) continue;
+            for (let k = 0; k < 8; k++) {
+              const nx = x + cDirs[k][0], ny = y + cDirs[k][1];
+              const ni = ny * w + nx;
+              if (bin[ni] && !solidMask[ni]) {
+                strokeThinMask[i] = 1;
+                break;
+              }
             }
           }
         }
-      }
-      const neighbors = [-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1];
-      while (strongQueue.length > 0) {
-        const curr = strongQueue.pop();
-        edges[curr] = 1;
-        for (let k = 0; k < 8; k++) {
-          const ni = curr + neighbors[k];
-          if (nms[ni] === 1) {
-            nms[ni] = 2;
-            strongQueue.push(ni);
+
+        const solidContours = extractMarchingContours(solidField, w, h);
+        const solidClosed = [];
+        for (const sc of solidContours) {
+          if (sc.pts.length < Math.max(4, minChainLen)) continue;
+          const { pts: sm, corners } = smoothPolylineTaubin(sc.pts, 3, { closed: true });
+          const simp = piecewiseRdpSimplify(sm, corners, Math.max(0.45, simplifyPx), true);
+          if (simp.length >= 3) solidClosed.push(simp);
+        }
+
+        if (solidClosed.length > 0) {
+          if (solidStyle === 'fill') {
+            const outers = nestClosedContoursWithHoles(solidClosed);
+            for (const item of outers) {
+              const outerWorld = item.pts.map((p) => pixelToWorld(p.x, p.y));
+              const holesWorld = item.holes.map((hPts) => hPts.map((p) => pixelToWorld(p.x, p.y)));
+              const bridged = bridgeHolesIntoOuter(outerWorld, holesWorld);
+              const mergedQuads = triangulatePolygonToQuads(bridged);
+              for (const q of mergedQuads) {
+                outQuads.push({ tl: q[0], tr: q[1], br: q[2], bl: q[3] });
+              }
+            }
+          } else {
+            for (const scPts of solidClosed) {
+              emitWorldPolyline(scPts.map((p) => pixelToWorld(p.x, p.y)), true);
+            }
           }
         }
+
+        skeletonSource = strokeThinMask;
       }
-    } else {
-      edges = thinMaskZhangSuen(skeletonSource, w, h);
-    }
 
-    // Prune short whisker spurs cleanly while preserving junctions & crossings
-    pruneSkeletonSpurs(edges, w, h, spurLimit);
+      let edges;
+      if (effectiveMode === 'canny') {
+        edges = new Uint8Array(N);
+        const mag = new Float32Array(N);
+        const dir = new Uint8Array(N);
+        for (let y = 1; y < h - 1; y++) {
+          for (let x = 1; x < w - 1; x++) {
+            const i = y * w + x;
+            const gxL = -smooth[i - w - 1] + smooth[i - w + 1] - 2 * smooth[i - 1] + 2 * smooth[i + 1] - smooth[i + w - 1] + smooth[i + w + 1];
+            const gyL = -smooth[i - w - 1] - 2 * smooth[i - w] - smooth[i - w + 1] + smooth[i + w - 1] + 2 * smooth[i + w] + smooth[i + w + 1];
+            const gxA = -alpha[i - w - 1] + alpha[i - w + 1] - 2 * alpha[i - 1] + 2 * alpha[i + 1] - alpha[i + w - 1] + alpha[i + w + 1];
+            const gyA = -alpha[i - w - 1] - 2 * alpha[i - w] - alpha[i - w + 1] + alpha[i + w - 1] + 2 * alpha[i + w] + alpha[i + w + 1];
+            const mL = Math.hypot(gxL, gyL) * 0.25;
+            const mA = Math.hypot(gxA, gyA) * 0.25;
+            mag[i] = Math.max(mL, mA);
+            const gx = mL >= mA ? gxL : gxA;
+            const gy = mL >= mA ? gyL : gyA;
+            let ang = (Math.atan2(gy, gx) * 180) / Math.PI;
+            if (ang < 0) ang += 180;
+            if (ang < 22.5 || ang >= 157.5) dir[i] = 0;
+            else if (ang < 67.5) dir[i] = 1;
+            else if (ang < 112.5) dir[i] = 2;
+            else dir[i] = 3;
+          }
+        }
 
-    // Extract topology graph with clustered Junction Super-Nodes & tangent X-crossing merges
-    const chains = extractSkeletonGraphAndMerge(edges, w, h);
+        const highThresh = Math.max(1.5, 140 * Math.pow(1 - sens / 100, 1.8));
+        const lowThresh = highThresh * 0.38;
+        const nms = new Uint8Array(N);
+        const strongQueue = [];
+        for (let y = 1; y < h - 1; y++) {
+          for (let x = 1; x < w - 1; x++) {
+            const i = y * w + x;
+            const m = mag[i];
+            if (m < lowThresh) continue;
+            const d = dir[i];
+            const n1 = d === 0 ? mag[i - 1] : d === 1 ? mag[i - w + 1] : d === 2 ? mag[i - w] : mag[i - w - 1];
+            const n2 = d === 0 ? mag[i + 1] : d === 1 ? mag[i + w - 1] : d === 2 ? mag[i + w] : mag[i + w + 1];
+            if (m >= n1 && m >= n2) {
+              if (m >= highThresh) {
+                nms[i] = 2;
+                strongQueue.push(i);
+              } else {
+                nms[i] = 1;
+              }
+            }
+          }
+        }
+        const neighbors = [-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1];
+        while (strongQueue.length > 0) {
+          const curr = strongQueue.pop();
+          edges[curr] = 1;
+          for (let k = 0; k < 8; k++) {
+            const ni = curr + neighbors[k];
+            if (nms[ni] === 1) {
+              nms[ni] = 2;
+              strongQueue.push(ni);
+            }
+          }
+        }
+      } else {
+        edges = thinMaskZhangSuen(skeletonSource, w, h);
+      }
 
-    // Smooth with Taubin non-shrinking filter + sub-pixel darkness ridge snapping
-    const preSimpChains = [];
-    for (const ch of chains) {
-      if (ch.pts.length < Math.max(2, minChainLen)) continue;
+      // Prune short dead-end whisker twigs cleanly while preserving junctions & connected spans
+      pruneSkeletonSpurs(edges, w, h, spurLimit);
+      if (mode === 'manga') {
+        outlineMaskForManga = edges;
+      }
 
-      const ptsWithEdt = ch.pts.map((p) => {
-        const ix = Math.max(0, Math.min(w - 1, Math.round(p.x - 0.5)));
-        const iy = Math.max(0, Math.min(h - 1, Math.round(p.y - 0.5)));
-        return { x: p.x, y: p.y, halfWidthPx: Math.max(0.5, edt[iy * w + ix] - 0.45) };
-      });
+      // Extract topology graph with clustered Junction Super-Nodes & tangent X-crossing merges
+      const chains = extractSkeletonGraphAndMerge(edges, w, h, { resScale });
 
-      const { pts: taubinPts, corners } = smoothPolylineTaubin(ptsWithEdt, 4, { closed: ch.closed });
-      const ridgePts = mode === 'canny'
-        ? taubinPts
-        : snapChainToDarkRidge(taubinPts, inkRidgeField, w, h, corners, ch.closed);
-      if (ridgePts.length >= 2) {
-        preSimpChains.push({
-          pts: ridgePts,
-          corners,
-          closed: ch.closed,
-          startJunction: ch.startJunction,
-          endJunction: ch.endJunction
+      const taubinPasses = Math.max(w, h) >= 1280 ? 2 : 3;
+      const preSimpChains = [];
+      for (const ch of chains) {
+        if (ch.pts.length < 2) continue;
+
+        let arcLen = 0;
+        for (let k = 1; k < ch.pts.length; k++) {
+          arcLen += Math.hypot(ch.pts[k].x - ch.pts[k - 1].x, ch.pts[k].y - ch.pts[k - 1].y);
+        }
+
+        const hasStartJ = ch.startJunction >= 0;
+        const hasEndJ = ch.endJunction >= 0;
+        if (hasStartJ && hasEndJ) {
+          // Always preserve segments connecting two junctions!
+        } else if (hasStartJ !== hasEndJ) {
+          // Single-junction dead-end branch: prune only tiny sub-1.5px stubs when Spur Trim > 0
+          if (spurLimit > 0 && arcLen < 1.5 && ch.pts.length <= 2) continue;
+        } else if (ch.closed) {
+          if (ch.pts.length < 3 || arcLen < Math.max(2.5, minChainLen)) continue;
+        } else {
+          // Isolated fragment: apply De-Speckle threshold
+          if (ch.pts.length < minChainLen && arcLen < minChainLen) continue;
+        }
+
+        const ptsWithEdt = ch.pts.map((p) => {
+          const ix = Math.max(0, Math.min(w - 1, Math.round(p.x - 0.5)));
+          const iy = Math.max(0, Math.min(h - 1, Math.round(p.y - 0.5)));
+          return { x: p.x, y: p.y, halfWidthPx: Math.max(0.5, edt[iy * w + ix] - 0.45) };
         });
-      }
-    }
 
-    // Snap any unmerged T-junction / Y-junction stem endpoint cleanly onto the closest smoothed crossing segment
-    if (preSimpChains.length > 1) {
-      const snapMaxPx = 3.0;
-      const snapMaxPxSq = snapMaxPx * snapMaxPx;
-      const chainBoxes = new Array(preSimpChains.length);
-      for (let i = 0; i < preSimpChains.length; i++) {
-        const pts = preSimpChains[i].pts;
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        for (let k = 0; k < pts.length; k++) {
-          const p = pts[k];
-          if (p.x < minX) minX = p.x;
-          if (p.y < minY) minY = p.y;
-          if (p.x > maxX) maxX = p.x;
-          if (p.y > maxY) maxY = p.y;
+        const { pts: taubinPts, corners } = smoothPolylineTaubin(ptsWithEdt, taubinPasses, { closed: ch.closed });
+        const ridgePts = effectiveMode === 'canny'
+          ? snapChainToHighResEdge(taubinPts, hiRef.rawLum, hiRef.w, hiRef.h, hiRef.scaleX, hiRef.scaleY, corners, ch.closed)
+          : snapChainToHighResRidge(
+              taubinPts,
+              hiRef.rawLum,
+              hiRef.w,
+              hiRef.h,
+              hiRef.scaleX,
+              hiRef.scaleY,
+              (wx, wy) => getLocalBgLevel(wx, wy, winRad),
+              corners,
+              ch.closed
+            );
+        if (ridgePts.length >= 2) {
+          preSimpChains.push({
+            pts: ridgePts,
+            corners,
+            closed: ch.closed,
+            startJunction: ch.startJunction,
+            endJunction: ch.endJunction
+          });
         }
-        chainBoxes[i] = [minX, minY, maxX, maxY];
       }
 
-      const snapEndToClosestChain = (chainIdx, ptIdx) => {
-        const pt = preSimpChains[chainIdx].pts[ptIdx];
-        const pMinX = pt.x - snapMaxPx, pMaxX = pt.x + snapMaxPx;
-        const pMinY = pt.y - snapMaxPx, pMaxY = pt.y + snapMaxPx;
-        let bestDistSq = snapMaxPxSq;
-        let bestX = pt.x, bestY = pt.y;
-        let found = false;
-        for (let oi = 0; oi < preSimpChains.length; oi++) {
-          if (oi === chainIdx) continue;
-          const cb = chainBoxes[oi];
-          if (cb[2] < pMinX || cb[0] > pMaxX || cb[3] < pMinY || cb[1] > pMaxY) continue;
-          const opts = preSimpChains[oi].pts;
-          const segMax = preSimpChains[oi].closed ? opts.length : opts.length - 1;
-          for (let s = 0; s < segMax; s++) {
-            const a = opts[s], b = opts[(s + 1) % opts.length];
-            const dx = b.x - a.x, dy = b.y - a.y;
-            const lenSq = dx * dx + dy * dy;
-            if (lenSq < 1e-8) continue;
-            const t = Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / lenSq));
-            const px = a.x + dx * t, py = a.y + dy * t;
-            const ex = pt.x - px, ey = pt.y - py;
-            const dSq = ex * ex + ey * ey;
-            if (dSq < bestDistSq) {
-              bestDistSq = dSq;
-              bestX = px;
-              bestY = py;
-              found = true;
+      if (preSimpChains.length > 1) {
+        const snapMaxPx = Math.max(3.0, 2.5 * Math.sqrt(resScale));
+        const snapMaxPxSq = snapMaxPx * snapMaxPx;
+        const chainBoxes = new Array(preSimpChains.length);
+        for (let i = 0; i < preSimpChains.length; i++) {
+          const pts = preSimpChains[i].pts;
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+          for (let k = 0; k < pts.length; k++) {
+            const p = pts[k];
+            if (p.x < minX) minX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y > maxY) maxY = p.y;
+          }
+          chainBoxes[i] = [minX, minY, maxX, maxY];
+        }
+
+        const snapEndToClosestChain = (chainIdx, ptIdx) => {
+          const pt = preSimpChains[chainIdx].pts[ptIdx];
+          const pMinX = pt.x - snapMaxPx, pMaxX = pt.x + snapMaxPx;
+          const pMinY = pt.y - snapMaxPx, pMaxY = pt.y + snapMaxPx;
+          let bestDistSq = snapMaxPxSq;
+          let bestX = pt.x, bestY = pt.y;
+          let found = false;
+          for (let oi = 0; oi < preSimpChains.length; oi++) {
+            if (oi === chainIdx) continue;
+            const cb = chainBoxes[oi];
+            if (cb[2] < pMinX || cb[0] > pMaxX || cb[3] < pMinY || cb[1] > pMaxY) continue;
+            const opts = preSimpChains[oi].pts;
+            const segMax = preSimpChains[oi].closed ? opts.length : opts.length - 1;
+            for (let s = 0; s < segMax; s++) {
+              const a = opts[s], b = opts[(s + 1) % opts.length];
+              const dx = b.x - a.x, dy = b.y - a.y;
+              const lenSq = dx * dx + dy * dy;
+              if (lenSq < 1e-8) continue;
+              const t = Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / lenSq));
+              const px = a.x + dx * t, py = a.y + dy * t;
+              const ex = pt.x - px, ey = pt.y - py;
+              const dSq = ex * ex + ey * ey;
+              if (dSq < bestDistSq) {
+                bestDistSq = dSq;
+                bestX = px;
+                bestY = py;
+                found = true;
+              }
             }
           }
-        }
-        if (found) {
-          pt.x = bestX;
-          pt.y = bestY;
-        }
-      };
+          if (found) {
+            pt.x = bestX;
+            pt.y = bestY;
+          }
+        };
 
-      for (let ci = 0; ci < preSimpChains.length; ci++) {
-        const item = preSimpChains[ci];
-        if (item.closed || item.pts.length < 2) continue;
-        if (item.startJunction >= 0) snapEndToClosestChain(ci, 0);
-        if (item.endJunction >= 0) snapEndToClosestChain(ci, item.pts.length - 1);
-      }
-    }
-
-    const processedChains = [];
-    for (const item of preSimpChains) {
-      const simpPts = piecewiseRdpSimplify(item.pts, item.corners, simplifyPx, item.closed);
-      if (simpPts.length >= 2) {
-        processedChains.push({ pts: simpPts, closed: item.closed });
-      }
-    }
-
-    // Optional post-trace endpoint gap bridging (spatial hash accelerated)
-    if (weldGaps && processedChains.length > 1) {
-      const gapThresh = 3.5;
-      const gapThreshSq = gapThresh * gapThresh;
-      const invGap = 1 / gapThresh;
-      const openEnds = [];
-      const endGrid = new Map();
-      const addEnd = (ci, atStart, pt) => {
-        const idx = openEnds.length;
-        openEnds.push({ ci, atStart, pt });
-        const k = packCellKey(Math.floor(pt.x * invGap), Math.floor(pt.y * invGap));
-        let bucket = endGrid.get(k);
-        if (!bucket) {
-          bucket = [];
-          endGrid.set(k, bucket);
+        for (let ci = 0; ci < preSimpChains.length; ci++) {
+          const item = preSimpChains[ci];
+          if (item.closed || item.pts.length < 2) continue;
+          if (item.startJunction >= 0) snapEndToClosestChain(ci, 0);
+          if (item.endJunction >= 0) snapEndToClosestChain(ci, item.pts.length - 1);
         }
-        bucket.push(idx);
-      };
-      for (let ci = 0; ci < processedChains.length; ci++) {
-        const c = processedChains[ci];
-        if (c.closed || c.pts.length < 2) continue;
-        addEnd(ci, true, c.pts[0]);
-        addEnd(ci, false, c.pts[c.pts.length - 1]);
       }
-      for (let a = 0; a < openEnds.length; a++) {
-        const ea = openEnds[a];
-        const cx = Math.floor(ea.pt.x * invGap);
-        const cy = Math.floor(ea.pt.y * invGap);
-        for (let oy = -1; oy <= 1; oy++) {
-          for (let ox = -1; ox <= 1; ox++) {
-            const bucket = endGrid.get(packCellKey(cx + ox, cy + oy));
-            if (!bucket) continue;
-            for (let bi = 0; bi < bucket.length; bi++) {
-              const b = bucket[bi];
-              if (b <= a) continue;
-              const eb = openEnds[b];
-              if (ea.ci === eb.ci) continue;
-              const dx = ea.pt.x - eb.pt.x;
-              const dy = ea.pt.y - eb.pt.y;
-              const dSq = dx * dx + dy * dy;
-              if (dSq > 1e-8 && dSq <= gapThreshSq) {
-                const mx = (ea.pt.x + eb.pt.x) * 0.5;
-                const my = (ea.pt.y + eb.pt.y) * 0.5;
-                const pa = processedChains[ea.ci].pts;
-                const pb = processedChains[eb.ci].pts;
-                if (ea.atStart) { pa[0].x = mx; pa[0].y = my; } else { pa[pa.length - 1].x = mx; pa[pa.length - 1].y = my; }
-                if (eb.atStart) { pb[0].x = mx; pb[0].y = my; } else { pb[pb.length - 1].x = mx; pb[pb.length - 1].y = my; }
+
+      const processedChains = [];
+      for (const item of preSimpChains) {
+        const simpPts = piecewiseRdpSimplify(item.pts, item.corners, simplifyPx, item.closed);
+        if (simpPts.length >= 2) {
+          processedChains.push({ pts: simpPts, closed: item.closed });
+        }
+      }
+
+      if (weldGaps && processedChains.length > 1) {
+        const gapThresh = Math.max(3.5, 3.0 * resScale);
+        const gapThreshSq = gapThresh * gapThresh;
+        const invGap = 1 / gapThresh;
+        const openEnds = [];
+        const endGrid = new Map();
+        const addEnd = (ci, atStart, pt) => {
+          const idx = openEnds.length;
+          openEnds.push({ ci, atStart, pt });
+          const k = packCellKey(Math.floor(pt.x * invGap), Math.floor(pt.y * invGap));
+          let bucket = endGrid.get(k);
+          if (!bucket) {
+            bucket = [];
+            endGrid.set(k, bucket);
+          }
+          bucket.push(idx);
+        };
+        for (let ci = 0; ci < processedChains.length; ci++) {
+          const c = processedChains[ci];
+          if (c.closed || c.pts.length < 2) continue;
+          addEnd(ci, true, c.pts[0]);
+          addEnd(ci, false, c.pts[c.pts.length - 1]);
+        }
+        for (let a = 0; a < openEnds.length; a++) {
+          const ea = openEnds[a];
+          const cx = Math.floor(ea.pt.x * invGap);
+          const cy = Math.floor(ea.pt.y * invGap);
+          for (let oy = -1; oy <= 1; oy++) {
+            for (let ox = -1; ox <= 1; ox++) {
+              const bucket = endGrid.get(packCellKey(cx + ox, cy + oy));
+              if (!bucket) continue;
+              for (let bi = 0; bi < bucket.length; bi++) {
+                const b = bucket[bi];
+                if (b <= a) continue;
+                const eb = openEnds[b];
+                if (ea.ci === eb.ci) continue;
+                const dx = ea.pt.x - eb.pt.x;
+                const dy = ea.pt.y - eb.pt.y;
+                const dSq = dx * dx + dy * dy;
+                if (dSq > 1e-8 && dSq <= gapThreshSq) {
+                  const mx = (ea.pt.x + eb.pt.x) * 0.5;
+                  const my = (ea.pt.y + eb.pt.y) * 0.5;
+                  const pa = processedChains[ea.ci].pts;
+                  const pb = processedChains[eb.ci].pts;
+                  if (ea.atStart) { pa[0].x = mx; pa[0].y = my; } else { pa[pa.length - 1].x = mx; pa[pa.length - 1].y = my; }
+                  if (eb.atStart) { pb[0].x = mx; pb[0].y = my; } else { pb[pb.length - 1].x = mx; pb[pb.length - 1].y = my; }
+                }
               }
             }
           }
         }
       }
+
+      for (const ch of processedChains) {
+        const worldPts = ch.pts.map((p) => pixelToWorld(p.x, p.y));
+        emitWorldPolyline(worldPts, ch.closed, ch.pts, edt);
+      }
     }
 
-    for (const ch of processedChains) {
-      const worldPts = ch.pts.map((p) => pixelToWorld(p.x, p.y));
-      emitWorldPolyline(worldPts, ch.closed, ch.pts, edt);
+    const outlinesCount = outLines.length + outQuads.length;
+    if (mode === 'manga') {
+      const toneSourceImg = pairedToneImg || activeOutlineImg;
+      const isPairedTone = !!(pairedToneImg && primaryImg);
+      const numBands = Math.max(3, Math.min(5, parseInt($('selToneBands')?.value, 10) || 4));
+      const tLight = parseInt($('rngToneThreshLight')?.value, 10) || 218;
+      const tMid = parseInt($('rngToneThreshMid')?.value, 10) || 152;
+      const tDark = parseInt($('rngToneThreshDark')?.value, 10) || 108;
+      const tSolid = parseInt($('rngToneThreshSolid')?.value, 10) || 58;
+      const spLight = parseFloat($('rngToneSpaceLight')?.value) || 5.5;
+      const spMid = parseFloat($('rngToneSpaceMid')?.value) || 3.8;
+      const spDense = parseFloat($('rngToneSpaceDense')?.value) || 2.6;
+
+      let thresholds, spacings;
+      if (numBands === 3) {
+        thresholds = [tLight, tSolid];
+        spacings = [spLight];
+      } else if (numBands === 5) {
+        thresholds = [tLight, tMid, tDark, tSolid];
+        spacings = [spLight, spMid, spDense];
+      } else {
+        thresholds = [tLight, tMid, tSolid];
+        spacings = [spLight, spDense];
+      }
+
+      const toneRes = computeMangaTonePass(toneSourceImg, outlineMaskForManga, w, h, {
+        sw,
+        sh,
+        cx0,
+        cy0,
+        cropWFrac,
+        cropHFrac,
+        pixelToWorld,
+        invert,
+        numBands,
+        flattenStrength: parseInt($('rngToneFlatten')?.value, 10) || 0,
+        toneCurve: parseFloat($('rngToneCurve')?.value) || 1.0,
+        thresholds,
+        angleDeg: parseFloat($('rngToneAngle')?.value) || 45,
+        spacings,
+        crossHatch: !!$('chkToneCrossHatch')?.checked,
+        clipOutlines: !!$('chkToneClipOutlines')?.checked,
+        outlineMarginPx: parseFloat($('rngToneOutlineMargin')?.value) || 1.5,
+        solidStyle: $('selToneSolidStyle')?.value || 'rotatedQuads',
+        solidStripPx: parseFloat($('rngToneSolidStrip')?.value) || 2.75,
+        simplifyPx,
+        toneOffsetX: state.toneImage.offsetX,
+        toneOffsetY: state.toneImage.offsetY,
+        toneScaleMult: state.toneImage.scaleMult,
+        isPairedTone,
+        worldW,
+        worldH
+      });
+
+      for (const l of toneRes.hatchLines) outLines.push(l);
+      for (const q of toneRes.solidQuads) outQuads.push(q);
+
+      let maskCanvas = null;
+      if (needMask && previewStyle === 'mask') {
+        const mc = document.createElement('canvas');
+        mc.width = toneRes.tw;
+        mc.height = toneRes.th;
+        const mctx = mc.getContext('2d');
+        const md = mctx.createImageData(toneRes.tw, toneRes.th);
+        const d = md.data;
+        const tTotal = toneRes.tw * toneRes.th;
+        const bandPalette = [
+          [0, 0, 0, 0],
+          [56, 189, 248, 85],
+          [168, 85, 247, 115],
+          [245, 158, 11, 145],
+          [239, 68, 68, 175]
+        ];
+        const maxB = numBands - 1;
+        for (let i = 0; i < tTotal; i++) {
+          const p = i * 4;
+          if (toneRes.outlineProjMask[i]) {
+            d[p] = 255; d[p + 1] = 60; d[p + 2] = 150; d[p + 3] = 165;
+          } else {
+            const b = toneRes.bands[i];
+            const col = b === maxB ? bandPalette[4] : bandPalette[Math.min(3, b)];
+            d[p] = col[0]; d[p + 1] = col[1]; d[p + 2] = col[2]; d[p + 3] = col[3];
+          }
+        }
+        mctx.putImageData(md, 0, 0);
+        maskCanvas = mc;
+      }
+
+      return {
+        lines: outLines,
+        quads: outQuads,
+        maskCanvas,
+        meta: {
+          outlines: outlinesCount,
+          hatch: toneRes.hatchLines.length,
+          solid: toneRes.solidQuads.length,
+          gridW: w,
+          gridH: h,
+          capped
+        }
+      };
     }
 
     return {
       lines: outLines,
       quads: outQuads,
-      maskCanvas: needMask ? buildDebugMaskCanvas(skeletonSource) : null
+      maskCanvas: needMask ? buildSimpleMaskCanvas(skeletonSource, solidMask, w, h, previewStyle) : null,
+      meta: { outlines: outlinesCount, hatch: 0, solid: 0, gridW: w, gridH: h, capped }
     };
   }
 
+  function buildSimpleMaskCanvas(thinBin, solidMask, w, h, previewStyle) {
+    if (previewStyle !== 'mask' || !thinBin) return null;
+    const N = w * h;
+    const mc = document.createElement('canvas');
+    mc.width = w;
+    mc.height = h;
+    const mctx = mc.getContext('2d');
+    const md = mctx.createImageData(w, h);
+    const d = md.data;
+    for (let i = 0; i < N; i++) {
+      const p = i * 4;
+      if (solidMask && solidMask[i]) {
+        d[p] = 255; d[p + 1] = 175; d[p + 2] = 40; d[p + 3] = 155;
+      } else if (thinBin[i]) {
+        d[p] = 255; d[p + 1] = 60; d[p + 2] = 150; d[p + 3] = 135;
+      }
+    }
+    mctx.putImageData(md, 0, 0);
+    return mc;
+  }
+
+  /**
+   * Update the live primitive budget meter and badge inside Auto-Draw Vectorizer.
+   */
+  function getColorDotsCropRect() {
+    const crop = state.traceCrop;
+    const cx0 = crop.active ? Math.max(0, Math.min(0.95, crop.x0)) : 0;
+    const cy0 = crop.active ? Math.max(0, Math.min(0.95, crop.y0)) : 0;
+    const cx1 = crop.active ? Math.max(cx0 + 0.04, Math.min(1, crop.x1)) : 1;
+    const cy1 = crop.active ? Math.max(cy0 + 0.04, Math.min(1, crop.y1)) : 1;
+    return {
+      cx0,
+      cy0,
+      cx1,
+      cy1,
+      cropWFrac: cx1 - cx0,
+      cropHFrac: cy1 - cy0
+    };
+  }
+
+  function buildColorDotsSourceSig() {
+    const img = getActiveRefImage();
+    if (!img) return '';
+    const { cx0, cy0, cx1, cy1 } = getColorDotsCropRect();
+    const maxDim = parseInt($('selColorDotRes')?.value, 10) || 640;
+    const detail = parseFloat($('rngColorDotDetail')?.value) || 1.5;
+    const clamp = !!$('chkColorDotClamp')?.checked;
+    const alpha = !!$('chkColorDotAlpha')?.checked;
+    const activeName = state.refImage.name || state.toneImage.name || 'ref';
+    return `${activeName}|${img.width}x${img.height}|${cx0.toFixed(4)},${cy0.toFixed(4)},${cx1.toFixed(4)},${cy1.toFixed(4)}|${maxDim}|${detail.toFixed(2)}|${clamp}|${alpha}`;
+  }
+
+  function sampleColorDotsImageData() {
+    const img = getActiveRefImage();
+    if (!img) return null;
+    const { cx0, cy0, cropWFrac, cropHFrac } = getColorDotsCropRect();
+    const sx = cx0 * img.width;
+    const sy = cy0 * img.height;
+    const sw = Math.max(1, cropWFrac * img.width);
+    const sh = Math.max(1, cropHFrac * img.height);
+    const maxDim = Math.max(64, Math.min(1024, parseInt($('selColorDotRes')?.value, 10) || 640));
+    const scale = maxDim / Math.max(sw, sh);
+    const w = Math.max(24, Math.round(sw * scale));
+    const h = Math.max(24, Math.round(sh * scale));
+
+    const off = document.createElement('canvas');
+    off.width = w;
+    off.height = h;
+    const octx = off.getContext('2d');
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    octx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
+    return {
+      imageData: octx.getImageData(0, 0, w, h),
+      width: w,
+      height: h,
+      cropSig: buildColorDotsSourceSig()
+    };
+  }
+
+  function mapColorDotsToWorldPreview(normElements) {
+    const img = getActiveRefImage();
+    if (!img || !Array.isArray(normElements) || normElements.length === 0) return [];
+    const { cx0, cy0, cropWFrac, cropHFrac } = getColorDotsCropRect();
+    const worldW = state.refImage.scale * (img.width / (img.height || 1));
+    const radScale = cropWFrac * worldW;
+    const out = new Array(normElements.length);
+    for (let i = 0; i < normElements.length; i++) {
+      const el = normElements[i];
+      const u = cx0 + el.nx * cropWFrac;
+      const v = cy0 + el.ny * cropHFrac;
+      const pos = refNormToWorld(u, v);
+      out[i] = {
+        cx: pos.x,
+        cy: pos.y,
+        r: Math.max(0.0001, el.nr * radScale),
+        cr: el.r | 0,
+        cg: el.g | 0,
+        cb: el.b | 0
+      };
+    }
+    return out;
+  }
+
+  function updateColorDotsProgressUI(running, pct, statusText) {
+    const btnRun = $('btnColorDotsRun');
+    if (btnRun) {
+      btnRun.textContent = running
+        ? 'Cancel'
+        : (state.colorDots.fullElements.length > 0 ? 'Rebuild Mosaic' : 'Build Mosaic');
+    }
+    if ($('colorDotsProgressRow')) $('colorDotsProgressRow').hidden = !running;
+    const clampedPct = Math.max(0, Math.min(100, Math.round(pct || 0)));
+    if ($('colorDotsProgressFill')) {
+      $('colorDotsProgressFill').style.transform = `scaleX(${(clampedPct / 100).toFixed(3)})`;
+    }
+    if ($('lblColorDotsPct')) $('lblColorDotsPct').textContent = `${clampedPct}%`;
+    if ($('lblColorDotsStatus') && typeof statusText === 'string') {
+      $('lblColorDotsStatus').textContent = statusText;
+    }
+    if (running && $('tracePreviewStats')) {
+      $('tracePreviewStats').textContent = `Building ${clampedPct}%...`;
+    }
+  }
+
+  function applyColorDotsPreviewSlice() {
+    const desiredCount = Math.max(1, parseInt($('rngColorDotCount')?.value, 10) || 4000);
+    const full = state.colorDots.fullElements || [];
+    const sliced = full.length > desiredCount ? full.slice(0, desiredCount) : full;
+    state.tracePreview.lines = [];
+    state.tracePreview.quads = [];
+    state.tracePreview.maskCanvas = null;
+    state.tracePreview.texts = mapColorDotsToWorldPreview(sliced);
+    state.tracePreview.meta = { outlines: 0, hatch: 0, solid: 0, gridW: 0, gridH: 0, capped: false };
+    state.tracePreview.version++;
+    if ($('tracePreviewStats')) {
+      $('tracePreviewStats').textContent = sliced.length > 0 ? `${sliced.length} dots` : 'Ready';
+    }
+    if ($('lblColorDotsStatus') && !state.colorDots.running) {
+      $('lblColorDotsStatus').textContent = full.length > 0
+        ? (desiredCount > full.length ? `${full.length} / ${desiredCount} dots` : `${full.length} dots`)
+        : 'Ready';
+    }
+    updateTraceBudgetUI();
+    requestViewRender();
+  }
+
+  function settleColorDotsWaiters() {
+    state.colorDots.activePromise = null;
+    if (typeof state.colorDots.resolveRun === 'function') {
+      const resolve = state.colorDots.resolveRun;
+      state.colorDots.resolveRun = null;
+      resolve(state.colorDots.fullElements || []);
+    }
+  }
+
+  function stopColorDotsGeneration(keepPartial = false) {
+    if (state.colorDots.regenTimer) {
+      clearTimeout(state.colorDots.regenTimer);
+      state.colorDots.regenTimer = 0;
+    }
+    state.colorDots.runId++;
+    if (state.colorDots.worker) {
+      try {
+        state.colorDots.worker.postMessage({ type: 'cancel' });
+        state.colorDots.worker.terminate();
+      } catch (_err) {
+        // Ignore worker teardown failures
+      }
+      state.colorDots.worker = null;
+    }
+    if (state.colorDots.rafId) {
+      cancelAnimationFrame(state.colorDots.rafId);
+      state.colorDots.rafId = 0;
+    }
+    state.colorDots.session = null;
+    state.colorDots.running = false;
+    state.colorDots.stage = '';
+    const ptsCount = state.colorDots.fullElements.length;
+    updateColorDotsProgressUI(false, 0, keepPartial && ptsCount > 0 ? `${ptsCount} dots` : 'Ready');
+    if (keepPartial && ptsCount > 0) {
+      applyColorDotsPreviewSlice();
+    }
+    settleColorDotsWaiters();
+  }
+
+  function resetColorDotsRun() {
+    stopColorDotsGeneration(false);
+    state.colorDots.fullElements = [];
+    state.colorDots.sourceCropSig = '';
+    state.colorDots.percent = 0;
+    if (state.tracePreview.texts.length > 0) {
+      state.tracePreview.texts = [];
+      state.tracePreview.version++;
+    }
+    updateColorDotsProgressUI(false, 0, 'Ready');
+    updateTraceBudgetUI();
+  }
+
+  function scheduleColorDotsRegen(delayMs = 160) {
+    if (state.colorDots.regenTimer) {
+      clearTimeout(state.colorDots.regenTimer);
+      state.colorDots.regenTimer = 0;
+    }
+    if ($('selTraceMode')?.value !== 'colorDots' || !getActiveRefImage()) return;
+    state.colorDots.regenTimer = setTimeout(() => {
+      state.colorDots.regenTimer = 0;
+      if ($('selTraceMode')?.value === 'colorDots' && getActiveRefImage()) {
+        startColorDotsGeneration();
+      }
+    }, Math.max(0, delayMs));
+  }
+
+  function startColorDotsGeneration() {
+    const img = getActiveRefImage();
+    if (!img) {
+      showToast('Load a Reference Image or Sample Art first', 'warn');
+      return Promise.resolve([]);
+    }
+    if (!window.ColorDotsEngine || typeof window.ColorDotsEngine.createSession !== 'function') {
+      showToast('Color Dot Mosaic engine is unavailable', 'error');
+      return Promise.resolve([]);
+    }
+
+    stopColorDotsGeneration(false);
+
+    const sampled = sampleColorDotsImageData();
+    if (!sampled) return Promise.resolve([]);
+
+    const runId = ++state.colorDots.runId;
+    const desiredBudget = Math.max(100, Math.min(8000, parseInt($('rngColorDotCount')?.value, 10) || 4000));
+    const genBudget = Math.min(8000, Math.max(desiredBudget, 4000));
+    const params = {
+      budget: genBudget,
+      edgeSensitivity: parseFloat($('rngColorDotDetail')?.value) || 1.5,
+      clampToRect: !!$('chkColorDotClamp')?.checked,
+      preserveAlpha: !!$('chkColorDotAlpha')?.checked
+    };
+
+    state.colorDots.running = true;
+    state.colorDots.fullElements = [];
+    state.colorDots.sourceCropSig = sampled.cropSig;
+    state.colorDots.percent = 0;
+    state.colorDots.stage = 'starting';
+    state.tracePreview.lines = [];
+    state.tracePreview.quads = [];
+    state.tracePreview.maskCanvas = null;
+    state.tracePreview.texts = [];
+    state.tracePreview.version++;
+    if ($('chkTraceLivePreview')) $('chkTraceLivePreview').checked = true;
+    if ($('tracePreviewStats')) $('tracePreviewStats').textContent = 'Generating...';
+    updateColorDotsProgressUI(true, 0, 'Sampling...');
+    updateTraceBudgetUI();
+    requestViewRender();
+
+    const runPromise = new Promise((resolve) => {
+      state.colorDots.resolveRun = resolve;
+
+      const runMainThreadFallback = () => {
+        if (state.colorDots.runId !== runId) return;
+        const session = window.ColorDotsEngine.createSession(sampled.imageData, params);
+        state.colorDots.session = session;
+        if (session.isEmpty) {
+          state.colorDots.running = false;
+          state.colorDots.session = null;
+          updateColorDotsProgressUI(false, 0, 'Empty');
+          showToast('Image has no opaque pixels for Mask Transparency', 'warn');
+          settleColorDotsWaiters();
+          return;
+        }
+
+        const stepFrame = () => {
+          if (state.colorDots.runId !== runId) return;
+          const res = session.step(60);
+          if (state.colorDots.runId !== runId) return;
+
+          state.colorDots.percent = res.percent || 0;
+          state.colorDots.stage = res.stage || '';
+
+          if (res.done) {
+            state.colorDots.fullElements = res.elements || [];
+            state.colorDots.running = false;
+            state.colorDots.rafId = 0;
+            state.colorDots.session = null;
+            applyColorDotsPreviewSlice();
+            updateColorDotsProgressUI(false, 100, `${state.colorDots.fullElements.length} dots`);
+            settleColorDotsWaiters();
+            return;
+          }
+          updateColorDotsProgressUI(true, res.percent, `${res.percent}% (${res.stage})`);
+          state.colorDots.rafId = requestAnimationFrame(stepFrame);
+        };
+
+        state.colorDots.rafId = requestAnimationFrame(stepFrame);
+      };
+
+      let canUseWorker = typeof Worker !== 'undefined' && window.location.protocol !== 'file:';
+      if (canUseWorker) {
+        let receivedWorkerMsg = false;
+        try {
+          const worker = new Worker('color-dots-worker.js');
+          state.colorDots.worker = worker;
+
+          worker.onmessage = (e) => {
+            if (state.colorDots.runId !== runId) return;
+            const msg = e.data;
+            if (!msg || (msg.runId && msg.runId !== runId)) return;
+            receivedWorkerMsg = true;
+
+            if (msg.type === 'progress') {
+              state.colorDots.percent = msg.percent || 0;
+              state.colorDots.stage = msg.stage || '';
+              updateColorDotsProgressUI(true, msg.percent, `${msg.percent}% (${msg.stage || 'working'})`);
+            } else if (msg.type === 'done') {
+              state.colorDots.fullElements = msg.elements || [];
+              state.colorDots.percent = 100;
+              state.colorDots.stage = 'done';
+              state.colorDots.running = false;
+              state.colorDots.worker = null;
+              try {
+                worker.terminate();
+              } catch (_err) {
+                // Ignore
+              }
+              applyColorDotsPreviewSlice();
+              updateColorDotsProgressUI(false, 100, `${state.colorDots.fullElements.length} dots`);
+              if (state.colorDots.fullElements.length === 0) {
+                showToast('Image has no opaque pixels for Mask Transparency', 'warn');
+              }
+              settleColorDotsWaiters();
+            }
+          };
+
+          worker.onerror = () => {
+            if (state.colorDots.runId !== runId) return;
+            if (state.colorDots.worker === worker) {
+              try {
+                worker.terminate();
+              } catch (_err) {
+                // Ignore
+              }
+              state.colorDots.worker = null;
+            }
+            if (!receivedWorkerMsg) {
+              runMainThreadFallback();
+            } else {
+              state.colorDots.running = false;
+              updateColorDotsProgressUI(false, 0, `${state.colorDots.fullElements.length} dots`);
+              settleColorDotsWaiters();
+            }
+          };
+
+          const bufferCopy = new Uint8ClampedArray(sampled.imageData.data).buffer;
+          worker.postMessage(
+            {
+              type: 'start',
+              runId,
+              width: sampled.width,
+              height: sampled.height,
+              buffer: bufferCopy,
+              params
+            },
+            [bufferCopy]
+          );
+        } catch (_err) {
+          canUseWorker = false;
+        }
+      }
+
+      if (!canUseWorker) {
+        runMainThreadFallback();
+      }
+    });
+    state.colorDots.activePromise = runPromise;
+    return runPromise;
+  }
+
+  function updateTraceBudgetUI() {
+    const labelEl = $('traceBudgetLabel');
+    const fillEl = $('traceBudgetFill');
+    const breakdownEl = $('traceBudgetBreakdown');
+    const statsEl = $('tracePreviewStats');
+    const activeImg = getActiveRefImage();
+
+    const replacePrev = $('chkTraceReplace')?.checked && state.lastTraceIds.size > 0;
+    const baseExisting =
+      (replacePrev ? state.doc.lines.filter((l) => !state.lastTraceIds.has(l.id)).length : state.doc.lines.length) +
+      (replacePrev ? state.doc.quads.filter((q) => !state.lastTraceIds.has(q.id)).length : state.doc.quads.length) +
+      state.doc.circles.length +
+      (replacePrev ? state.doc.texts.filter((t) => !state.lastTraceIds.has(t.id)).length : state.doc.texts.length);
+
+    const tp = state.tracePreview;
+    const traceTotal = activeImg ? (tp.lines.length + tp.quads.length + tp.texts.length) : 0;
+    const projected = baseExisting + traceTotal;
+    const pct = Math.min(100, Math.round((projected / WT_RECOMMENDED_LIMIT) * 100));
+    const isDanger = projected > WT_RECOMMENDED_LIMIT;
+    const isWarn = !isDanger && projected >= Math.round(WT_RECOMMENDED_LIMIT * 0.8);
+
+    if (labelEl) {
+      labelEl.textContent = `${projected.toLocaleString()} / ${WT_RECOMMENDED_LIMIT.toLocaleString()}`;
+      labelEl.classList.toggle('warn', isWarn);
+      labelEl.classList.toggle('danger', isDanger);
+    }
+    if (fillEl) {
+      fillEl.style.width = `${pct}%`;
+      fillEl.classList.toggle('warn', isWarn);
+      fillEl.classList.toggle('danger', isDanger);
+    }
+    if (breakdownEl) {
+      if (!activeImg) {
+        breakdownEl.textContent = `Existing sight: ${baseExisting.toLocaleString()}`;
+      } else if ($('selTraceMode')?.value === 'colorDots') {
+        breakdownEl.textContent = `Mosaic ${tp.texts.length} dots (+${baseExisting} base)`;
+      } else {
+        const m = tp.meta || {};
+        if (m.hatch > 0 || m.solid > 0) {
+          breakdownEl.textContent = `Ink ${m.outlines} + Hatch ${m.hatch} + Solid ${m.solid} (+${baseExisting} base)`;
+        } else {
+          breakdownEl.textContent = `Trace ${traceTotal} + Sight ${baseExisting}`;
+        }
+      }
+    }
+    if (statsEl) {
+      statsEl.classList.toggle('warn', isWarn && activeImg && traceTotal > 0);
+      statsEl.classList.toggle('danger', isDanger && activeImg && traceTotal > 0);
+    }
+    if ($('lblTraceAutoRes')) {
+      const m = tp.meta || {};
+      if (activeImg && m.gridW > 0 && m.gridH > 0) {
+        $('lblTraceAutoRes').textContent = `${m.gridW}×${m.gridH}${m.capped ? ' (cap)' : ''}`;
+      } else {
+        const resMode = $('selTraceResMode')?.value || 'custom';
+        $('lblTraceAutoRes').textContent = resMode === 'supersample2x' ? '2× (max 2560px)' : '1× Native';
+      }
+    }
+  }
+
   function scheduleLiveTracePreview() {
-    if (!state.refImage.img) return;
+    const activeImg = getActiveRefImage();
+    if (!activeImg) {
+      updateTraceBudgetUI();
+      return;
+    }
+    if (state.tracePreview.timer) clearTimeout(state.tracePreview.timer);
+    if ($('selTraceMode')?.value === 'colorDots') {
+      const desiredCount = Math.max(100, parseInt($('rngColorDotCount')?.value, 10) || 4000);
+      const curSig = buildColorDotsSourceSig();
+      const hasMatchingCache = state.colorDots.fullElements.length > 0 &&
+        state.colorDots.sourceCropSig === curSig &&
+        state.colorDots.fullElements.length >= desiredCount;
+      if (hasMatchingCache) {
+        applyColorDotsPreviewSlice();
+      } else if (elChkTraceLivePreview ? elChkTraceLivePreview.checked : true) {
+        scheduleColorDotsRegen(160);
+      } else {
+        state.tracePreview.lines = [];
+        state.tracePreview.quads = [];
+        state.tracePreview.maskCanvas = null;
+        state.tracePreview.texts = [];
+        state.tracePreview.version++;
+        if (!state.colorDots.running && $('tracePreviewStats')) {
+          $('tracePreviewStats').textContent = 'Ready';
+        }
+        updateTraceBudgetUI();
+        requestViewRender();
+      }
+      return;
+    }
     if (elChkTraceLivePreview?.checked && $('tracePreviewStats')) {
       $('tracePreviewStats').textContent = 'Tracing...';
     }
-    if (state.tracePreview.timer) clearTimeout(state.tracePreview.timer);
+    const resMode = $('selTraceResMode')?.value || 'custom';
+    const customRes = parseInt($('rngTraceRes')?.value, 10) || 960;
+    const delay = (resMode === 'supersample2x' || (resMode === 'custom' && customRes > 1280)) ? 180 : 75;
     state.tracePreview.timer = setTimeout(() => {
       const previewStyle = elSelTracePreviewStyle ? elSelTracePreviewStyle.value : 'cyan';
       const res = computeImageVectorTrace({ needMask: previewStyle === 'mask' });
       state.tracePreview.lines = res.lines;
       state.tracePreview.quads = res.quads;
+      state.tracePreview.texts = [];
       state.tracePreview.maskCanvas = res.maskCanvas;
+      state.tracePreview.meta = res.meta || { outlines: 0, hatch: 0, solid: 0, gridW: 0, gridH: 0, capped: false };
+      state.tracePreview.version++;
       const qTxt = res.quads.length > 0 ? ` + ${res.quads.length}Q` : '';
-      $('tracePreviewStats').textContent = `${res.lines.length}L${qTxt}`;
+      if ($('tracePreviewStats')) $('tracePreviewStats').textContent = `${res.lines.length}L${qTxt}`;
+      updateTraceBudgetUI();
       requestViewRender();
-    }, 75);
+    }, delay);
   }
 
   function askImportAdvisory({
@@ -9426,8 +12527,124 @@
   }
 
   async function commitAutoTraceToDocument() {
-    if (!state.refImage.img) return;
-    showTaskProgress('Auto-Drawing Image...', state.refImage.name || 'Vectorizing strokes', 15);
+    const activeImg = getActiveRefImage();
+    if (!activeImg) return;
+    const activeName = state.refImage.name || state.toneImage.name || 'Reference Image';
+    const traceMode = $('selTraceMode')?.value || 'centerline';
+
+    if (traceMode === 'colorDots') {
+      const desiredCount = Math.max(1, parseInt($('rngColorDotCount')?.value, 10) || 4000);
+      if (state.colorDots.running && state.colorDots.activePromise) {
+        showTaskProgress('Finishing Color Dot Mosaic...', activeName, null);
+        try {
+          await state.colorDots.activePromise;
+        } finally {
+          hideTaskProgress();
+        }
+      } else {
+        const curSig = buildColorDotsSourceSig();
+        if (
+          state.colorDots.fullElements.length === 0 ||
+          state.colorDots.sourceCropSig !== curSig ||
+          state.colorDots.fullElements.length < desiredCount
+        ) {
+          showTaskProgress('Building Color Dot Mosaic...', activeName, null);
+          try {
+            await startColorDotsGeneration();
+          } finally {
+            hideTaskProgress();
+          }
+        }
+      }
+      const slicedNorm = state.colorDots.fullElements.length > desiredCount
+        ? state.colorDots.fullElements.slice(0, desiredCount)
+        : state.colorDots.fullElements;
+      let dots = mapColorDotsToWorldPreview(slicedNorm);
+      if (dots.length === 0) {
+        showToast('No mosaic dots generated. Click Build Mosaic or check Mask Transparency', 'warn');
+        return;
+      }
+
+      const replacePrev = $('chkTraceReplace').checked && state.lastTraceIds.size > 0;
+      const baseExisting =
+        (replacePrev ? state.doc.lines.filter((l) => !state.lastTraceIds.has(l.id)).length : state.doc.lines.length) +
+        (replacePrev ? state.doc.quads.filter((q) => !state.lastTraceIds.has(q.id)).length : state.doc.quads.length) +
+        state.doc.circles.length +
+        (replacePrev ? state.doc.texts.filter((t) => !state.lastTraceIds.has(t.id)).length : state.doc.texts.length);
+
+      if (baseExisting + dots.length > WT_RECOMMENDED_LIMIT) {
+        const budget = Math.max(200, WT_RECOMMENDED_LIMIT - baseExisting);
+        const choice = await askImportAdvisory({
+          title: 'High Complexity Color Dot Mosaic Advisory',
+          subtitle: `${activeName} (${dots.length} color dots)`,
+          alertText: `Importing ${dots.length} color dots puts total sight complexity at ${baseExisting + dots.length} / ${WT_RECOMMENDED_LIMIT}.`,
+          bullets: [
+            `Chop to ${WT_RECOMMENDED_LIMIT} Limit: Imports the first ${budget} dots (undercoat + highest-error shapes).`,
+            `Continue & Import All: Imports all ${dots.length} color dots.`
+          ],
+          canAutoFit: false,
+          canChop: true
+        });
+        if (choice === 'cancel') {
+          showToast('Color Dot Mosaic import canceled', 'warn');
+          return;
+        }
+        if (choice === 'chop') {
+          dots = dots.slice(0, budget);
+        }
+      }
+
+      if (replacePrev) {
+        state.doc.lines = state.doc.lines.filter((l) => !state.lastTraceIds.has(l.id));
+        state.doc.quads = state.doc.quads.filter((q) => !state.lastTraceIds.has(q.id));
+        state.doc.texts = state.doc.texts.filter((t) => !state.lastTraceIds.has(t.id));
+        for (const id of state.lastTraceIds) state.selection.delete(id);
+        state.lastTraceIds.clear();
+      }
+
+      const targetLayer = $('selTraceLayer').value || 'draw';
+      const th = state.options.defaultThousandth;
+      const mv = state.options.defaultMoveRadial ? false : state.options.defaultMove;
+      const effFontMult = getTextFontMult();
+      const newBatchIds = new Set();
+
+      for (let i = 0; i < dots.length; i++) {
+        const d = dots[i];
+        const fontSizeSight = d.r / WT_TEXT_METRICS.CIRCLE_RADIUS_EM;
+        const wtSize = Math.max(0.01, fontSizeSight / (WT_TEXT_METRICS.SIZE_SCALE * effFontMult));
+        const posX = d.cx - WT_TEXT_METRICS.RENDERED_X_SHIFT_EM * fontSizeSight;
+        const posY = d.cy - WT_TEXT_METRICS.RENDERED_Y_SHIFT_EM * fontSizeSight;
+        const id = BlkParser.nextId('text');
+        newBatchIds.add(id);
+        state.doc.texts.push({
+          id,
+          layer: targetLayer,
+          text: WT_TEXT_METRICS.DOT_GLYPH,
+          x: fromCanvasUnit(posX, th),
+          y: fromCanvasUnit(posY, th),
+          size: wtSize,
+          align: 0,
+          move: mv,
+          thousandth: th,
+          highlight: false,
+          color: { r: d.cr, g: d.cg, b: d.cb, a: 255 },
+          ...makeDefaultRadialFields(d.cx, d.cy)
+        });
+      }
+
+      state.lastTraceIds = newBatchIds;
+      $('btnUndoTrace').disabled = false;
+      $('chkTraceLivePreview').checked = false;
+      state.tracePreview.texts = [];
+      state.tracePreview.version++;
+      pushHistory();
+      updateSelectionUI();
+      requestRender();
+      showToast(`Committed ${dots.length} Color Dots into ${targetLayer === 'base' ? 'Base' : 'Drawn'} layer`);
+      return;
+    }
+
+    showTaskProgress('Auto-Drawing Image...', activeName, 15);
     try {
       await nextPaintFrame();
       let res = computeImageVectorTrace();
@@ -9441,17 +12658,20 @@
         (replacePrev ? state.doc.lines.filter((l) => !state.lastTraceIds.has(l.id)).length : state.doc.lines.length) +
         (replacePrev ? state.doc.quads.filter((q) => !state.lastTraceIds.has(q.id)).length : state.doc.quads.length) +
         state.doc.circles.length +
-        state.doc.texts.length;
+        (replacePrev ? state.doc.texts.filter((t) => !state.lastTraceIds.has(t.id)).length : state.doc.texts.length);
       const totalNew = res.lines.length + res.quads.length;
 
       if (baseExisting + totalNew > WT_RECOMMENDED_LIMIT) {
         const budget = Math.max(200, WT_RECOMMENDED_LIMIT - baseExisting);
+        const isManga = $('selTraceMode').value === 'manga';
         const choice = await askImportAdvisory({
           title: 'High Complexity Auto-Draw Advisory',
-          subtitle: `${state.refImage.name || 'Reference Image'} (${totalNew} primitives)`,
+          subtitle: `${activeName} (${totalNew} primitives)`,
           alertText: `This trace generates ${totalNew} primitives (total sight complexity: ${baseExisting + totalNew} / ${WT_RECOMMENDED_LIMIT}). War Thunder may chop or fail to render sights above ${WT_RECOMMENDED_LIMIT} primitives in-game.`,
           bullets: [
-            `Auto-Simplify to Fit: Increases curve smoothing so the entire drawing fits within ${WT_RECOMMENDED_LIMIT} primitives without chopping off shapes.`,
+            isManga
+              ? `Auto-Simplify to Fit: Widens hatch spacing and increases curve smoothing so the entire drawing fits within ${WT_RECOMMENDED_LIMIT} primitives.`
+              : `Auto-Simplify to Fit: Increases curve smoothing so the entire drawing fits within ${WT_RECOMMENDED_LIMIT} primitives without chopping off shapes.`,
             `Chop to ${WT_RECOMMENDED_LIMIT} Limit: Keeps full detail on the first ${budget} primitives and truncates the remaining ${Math.max(0, totalNew - budget)} primitives.`,
             `Continue & Import All: Imports all ${totalNew} primitives without chopping.`
           ],
@@ -9464,12 +12684,37 @@
         }
         if (choice === 'autofit') {
           const origSimp = parseFloat($('rngTraceSimplify').value) || 0.65;
-          for (const trySimp of [1.2, 1.8, 2.5, 3.5]) {
-            if (trySimp <= origSimp) continue;
-            $('rngTraceSimplify').value = String(trySimp);
-            $('lblTraceSimplify').textContent = `${trySimp.toFixed(2)}px`;
-            res = computeImageVectorTrace();
-            if (baseExisting + res.lines.length + res.quads.length <= WT_RECOMMENDED_LIMIT) break;
+          if (isManga) {
+            const origSpLight = parseFloat($('rngToneSpaceLight').value) || 5.5;
+            const origSpMid = parseFloat($('rngToneSpaceMid').value) || 3.8;
+            const origSpDense = parseFloat($('rngToneSpaceDense').value) || 2.6;
+            const simpSteps = [Math.max(origSimp, 0.9), Math.max(origSimp, 1.3), Math.max(origSimp, 1.8), Math.max(origSimp, 2.4)];
+            const spMults = [1.25, 1.55, 2.0, 2.6];
+            for (let k = 0; k < spMults.length; k++) {
+              const m = spMults[k];
+              const sVal = simpSteps[k];
+              $('rngTraceSimplify').value = String(sVal);
+              $('lblTraceSimplify').textContent = `${sVal.toFixed(2)}px`;
+              const nLight = Math.min(18, Number((origSpLight * m).toFixed(2)));
+              const nMid = Math.min(14, Number((origSpMid * m).toFixed(2)));
+              const nDense = Math.min(10, Number((origSpDense * m).toFixed(2)));
+              $('rngToneSpaceLight').value = String(nLight);
+              $('lblToneSpaceLight').textContent = `${nLight.toFixed(2).replace(/\.?0+$/, '')}px`;
+              $('rngToneSpaceMid').value = String(nMid);
+              $('lblToneSpaceMid').textContent = `${nMid.toFixed(2).replace(/\.?0+$/, '')}px`;
+              $('rngToneSpaceDense').value = String(nDense);
+              $('lblToneSpaceDense').textContent = `${nDense.toFixed(2).replace(/\.?0+$/, '')}px`;
+              res = computeImageVectorTrace();
+              if (baseExisting + res.lines.length + res.quads.length <= WT_RECOMMENDED_LIMIT) break;
+            }
+          } else {
+            for (const trySimp of [1.2, 1.8, 2.5, 3.5]) {
+              if (trySimp <= origSimp) continue;
+              $('rngTraceSimplify').value = String(trySimp);
+              $('lblTraceSimplify').textContent = `${trySimp.toFixed(2)}px`;
+              res = computeImageVectorTrace();
+              if (baseExisting + res.lines.length + res.quads.length <= WT_RECOMMENDED_LIMIT) break;
+            }
           }
         } else if (choice === 'chop') {
           let rem = budget;
@@ -10183,7 +13428,7 @@
             $('btnAutoTrace').disabled = false;
             scheduleLiveTracePreview();
             requestRender();
-            showToast(`SVG "${fileName}" contains an embedded raster bitmap — loaded into Auto-Draw Vectorizer!`);
+            showToast(`SVG "${fileName}" contains an embedded raster bitmap; loaded into Auto-Draw Vectorizer`);
           };
           img.src = embeddedRasterDataUrl;
           return;
@@ -10520,9 +13765,12 @@
       $('btnRefClear').disabled = false;
       $('btnAutoTrace').disabled = false;
       $('chkTraceLivePreview').checked = true;
+      if ($('refImagePanel')) $('refImagePanel').open = true;
+      resetColorDotsRun();
+      syncToneImageUI();
       scheduleLiveTracePreview();
       requestRender();
-      showToast('Loaded Sample Lineart. Try Pure Centerline or Smart Hybrid!');
+      showToast('Loaded Sample Art (Color Dot Mosaic building: adjust sliders or click Auto-Draw to Reticle)');
     };
     img.src = c.toDataURL('image/png');
   }
@@ -10670,7 +13918,7 @@
         state.sightsDirHandle = dirHandle;
         $('btnLinkSightsFolder').textContent = `📁 ${dirHandle.name}/ Linked`;
         await scanLinkedSightsDirHandle(false);
-        showToast(`Linked '${dirHandle.name}/' folder. Added .blk sights will appear automatically!`);
+        showToast(`Linked '${dirHandle.name}/' folder. Added .blk sights will appear automatically`);
         return;
       } catch (err) {
         if (err && err.name === 'AbortError') return;
@@ -10788,6 +14036,10 @@
         $('chkRefVis').checked = true;
         $('btnRefClear').disabled = false;
         $('btnAutoTrace').disabled = false;
+        if ($('chkTraceLivePreview')) $('chkTraceLivePreview').checked = true;
+        if ($('refImagePanel')) $('refImagePanel').open = true;
+        resetColorDotsRun();
+        syncToneImageUI();
         scheduleLiveTracePreview();
         requestRender();
         showToast(`Loaded reference image: ${file.name}`);
@@ -10795,6 +14047,84 @@
       img.src = reader.result;
     };
     reader.readAsDataURL(file);
+  }
+
+  function syncToneImageUI() {
+    const hasPrimary = !!state.refImage.img;
+    const hasTone = !!state.toneImage.img;
+    if ($('toneRefControls')) $('toneRefControls').hidden = !hasTone;
+    if ($('btnToneSwap')) $('btnToneSwap').disabled = !(hasPrimary || hasTone);
+    if ($('btnToneClear')) $('btnToneClear').disabled = !hasTone;
+    if ($('btnAutoTrace')) $('btnAutoTrace').disabled = !getActiveRefImage();
+    if ($('btnRefClear')) $('btnRefClear').disabled = !hasPrimary;
+    if ($('toneImgStatus')) {
+      if (hasPrimary && hasTone) {
+        $('toneImgStatus').textContent = 'Dual Paired';
+        $('toneImgStatus').classList.add('active');
+      } else if (hasTone) {
+        $('toneImgStatus').textContent = 'Tone Only';
+        $('toneImgStatus').classList.add('active');
+      } else {
+        $('toneImgStatus').textContent = 'Single-Image';
+        $('toneImgStatus').classList.remove('active');
+      }
+    }
+    if ($('chkToneVis')) $('chkToneVis').checked = !!state.toneImage.visible;
+    if ($('rngToneOpacity')) $('rngToneOpacity').value = String(state.toneImage.opacity);
+    if ($('lblToneOpacity')) $('lblToneOpacity').textContent = `${Math.round(state.toneImage.opacity * 100)}%`;
+    if ($('numToneOffX')) $('numToneOffX').value = String(state.toneImage.offsetX);
+    if ($('numToneOffY')) $('numToneOffY').value = String(state.toneImage.offsetY);
+    if ($('rngToneScale')) $('rngToneScale').value = String(state.toneImage.scaleMult);
+    if ($('lblToneScale')) $('lblToneScale').textContent = `${(state.toneImage.scaleMult || 1).toFixed(2)}x`;
+  }
+
+  function loadToneImageFile(file) {
+    showTaskProgress('Loading Tone Image...', file.name, null);
+    const reader = new FileReader();
+    reader.onerror = () => {
+      hideTaskProgress();
+      showToast(`Failed to read ${file.name}`, 'error');
+    };
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => {
+        hideTaskProgress();
+        showToast(`Failed to decode image: ${file.name}`, 'error');
+      };
+      img.onload = () => {
+        hideTaskProgress();
+        state.toneImage.img = img;
+        state.toneImage.name = file.name;
+        state.toneImage.visible = !state.refImage.img;
+        if ($('selTraceMode') && $('selTraceMode').value !== 'manga') {
+          $('selTraceMode').value = 'manga';
+          $('selTraceMode').dispatchEvent(new Event('change'));
+        }
+        syncToneImageUI();
+        scheduleLiveTracePreview();
+        requestRender();
+        showToast(state.refImage.img
+          ? `Paired tone image: ${file.name} (Dual-Image Manga Mode active)`
+          : `Loaded tone image: ${file.name}`);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function swapPrimaryAndToneImages() {
+    if (!state.refImage.img && !state.toneImage.img) return;
+    const prevImg = state.refImage.img;
+    const prevName = state.refImage.name;
+    state.refImage.img = state.toneImage.img;
+    state.refImage.name = state.toneImage.name;
+    state.toneImage.img = prevImg;
+    state.toneImage.name = prevName;
+    if (state.refImage.img) state.refImage.visible = true;
+    syncToneImageUI();
+    scheduleLiveTracePreview();
+    requestRender();
+    showToast('Swapped Primary and Paired Tone images');
   }
 
   function getExportFileNames(rawFileName) {
@@ -10837,11 +14167,11 @@
     const names = getExportFileNames(state.fileName);
 
     if (hasReticle && hasHud) {
-      btn.title = `Save Both .blk (Ctrl+S) — Auto-saves ${names.reticleFile} (all_tanks) & ${names.presetFile} (tank_sight_presets)`;
+      btn.title = `Save Both .blk (Ctrl+S): Auto-saves ${names.reticleFile} (all_tanks) & ${names.presetFile} (tank_sight_presets)`;
     } else if (hasReticle) {
-      btn.title = `Save Reticle .blk (Ctrl+S) — Saves ${names.reticleFile} (UserSights/all_tanks)`;
+      btn.title = `Save Reticle .blk (Ctrl+S): Saves ${names.reticleFile} (UserSights/all_tanks)`;
     } else if (hasHud) {
-      btn.title = `Save HUD Preset .blk (Ctrl+S) — Saves ${names.presetFile} (UserSights/tank_sight_presets)`;
+      btn.title = `Save HUD Preset .blk (Ctrl+S): Saves ${names.presetFile} (UserSights/tank_sight_presets)`;
     } else {
       btn.title = 'Save .blk (Ctrl+S)';
     }
@@ -10936,8 +14266,7 @@
     updatePrimarySaveButtonState();
   }
 
-  function downloadTextFile(filename, content) {
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  function downloadBlobFile(filename, blob) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -10945,25 +14274,406 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    setTimeout(() => URL.revokeObjectURL(url), 2500);
   }
 
-  function exportPngScreenshot() {
-    panInteractive = false;
-    zoomInteractive = false;
-    sceneCacheDirty = true;
-    vectorCache.dirty = true;
-    activeDragCache.dirty = true;
-    render();
-    const url = canvas.toDataURL('image/png');
-    const a = document.createElement('a');
+  function downloadTextFile(filename, content) {
+    downloadBlobFile(filename, new Blob([content], { type: 'text/plain;charset=utf-8' }));
+  }
+
+  let _crc32Table = null;
+  function computeCrc32(bytes) {
+    if (!_crc32Table) {
+      _crc32Table = new Uint32Array(256);
+      for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) {
+          c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        }
+        _crc32Table[i] = c >>> 0;
+      }
+    }
+    let crc = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) {
+      crc = _crc32Table[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  function buildZipBlob(entries) {
+    const encoder = new TextEncoder();
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+
+    for (let i = 0; i < entries.length; i++) {
+      const nameBytes = encoder.encode(entries[i].path);
+      const dataBytes = entries[i].data instanceof Uint8Array
+        ? entries[i].data
+        : encoder.encode(String(entries[i].data ?? ''));
+      const crc = computeCrc32(dataBytes);
+      const size = dataBytes.length;
+
+      const lh = new Uint8Array(30 + nameBytes.length);
+      const lv = new DataView(lh.buffer);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 0x0800, true);
+      lv.setUint16(8, 0, true);
+      lv.setUint16(10, 0, true);
+      lv.setUint16(12, 0x5421, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, size, true);
+      lv.setUint32(22, size, true);
+      lv.setUint16(26, nameBytes.length, true);
+      lv.setUint16(28, 0, true);
+      lh.set(nameBytes, 30);
+
+      localParts.push(lh, dataBytes);
+
+      const ch = new Uint8Array(46 + nameBytes.length);
+      const cv = new DataView(ch.buffer);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint16(12, 0, true);
+      cv.setUint16(14, 0x5421, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, size, true);
+      cv.setUint32(24, size, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint16(30, 0, true);
+      cv.setUint16(32, 0, true);
+      cv.setUint16(34, 0, true);
+      cv.setUint16(36, 0, true);
+      cv.setUint32(38, 0, true);
+      cv.setUint32(42, offset, true);
+      ch.set(nameBytes, 46);
+
+      centralParts.push(ch);
+      offset += lh.length + size;
+    }
+
+    const centralOffset = offset;
+    let centralSize = 0;
+    for (let i = 0; i < centralParts.length; i++) centralSize += centralParts[i].length;
+
+    const eocd = new Uint8Array(22);
+    const ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(4, 0, true);
+    ev.setUint16(6, 0, true);
+    ev.setUint16(8, entries.length, true);
+    ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, centralSize, true);
+    ev.setUint32(16, centralOffset, true);
+    ev.setUint16(20, 0, true);
+
+    return new Blob([...localParts, ...centralParts, eocd], { type: 'application/zip' });
+  }
+
+  function saveZipBundle() {
+    const d = state.doc;
+    const hasReticle = docHasReticleThings(d);
+    const hasHud = docHasActiveHudSettings(d);
+    const names = getExportFileNames(state.fileName);
+    const entries = [];
+
+    if (hasReticle || d.docType !== 'hud_preset') {
+      const reticleContent = BlkParser.serialize(d, {
+        forceFormat: 'sight',
+        excludeBaseLayer: !state.options.exportBase
+      });
+      entries.push({
+        path: `UserSights/all_tanks/${names.reticleFile}`,
+        data: reticleContent
+      });
+    }
+
+    if (hasHud || d.docType === 'hud_preset' || d.docType === 'both') {
+      const linkedCrosshair = hasReticle ? names.reticleStem : (d.header.crosshairPreset || names.reticleStem);
+      d.header.crosshairPreset = linkedCrosshair;
+      if ($('inpCrosshairPreset')) $('inpCrosshairPreset').value = linkedCrosshair;
+      const presetContent = BlkParser.serialize(d, {
+        forceFormat: 'hud_preset',
+        linkedReticleName: linkedCrosshair
+      });
+      entries.push({
+        path: `UserSights/tank_sight_presets/${names.presetFile}`,
+        data: presetContent
+      });
+    }
+
+    const zipName = `${names.reticleStem}_UserSights.zip`;
+    const blob = buildZipBlob(entries);
+    downloadBlobFile(zipName, blob);
+    showToast(`Exported ${zipName} (${entries.map((it) => it.path).join(' + ')})`);
+  }
+
+  function encodeCompactAutosaveDoc(doc) {
+    const cloneVal = (v) => (v && typeof v === 'object') ? JSON.parse(JSON.stringify(v)) : v;
+    const compactTexts = (doc.texts || []).map((t) => {
+      const out = { ...t };
+      if (t.color && Number.isFinite(t.color.r)) {
+        const a = Number.isFinite(t.color.a) ? (t.color.a | 0) : 255;
+        out.color = a === 255
+          ? rgbToHex(t.color.r, t.color.g, t.color.b)
+          : [t.color.r | 0, t.color.g | 0, t.color.b | 0, a];
+      } else {
+        delete out.color;
+      }
+      return out;
+    });
+    return {
+      docType: doc.docType || 'sight',
+      hasSynthesizedStatic: !!doc.hasSynthesizedStatic,
+      modifiedHeaderKeys: Array.from(doc.modifiedHeaderKeys || []),
+      header: cloneVal(doc.header || {}),
+      distances: cloneVal(doc.distances || []),
+      ballistics: cloneVal(doc.ballistics || []),
+      hudWidgets: cloneVal(doc.hudWidgets || {}),
+      rawExtras: cloneVal(doc.rawExtras || {}),
+      lines: cloneVal(doc.lines || []),
+      quads: cloneVal(doc.quads || []),
+      circles: cloneVal(doc.circles || []),
+      texts: compactTexts
+    };
+  }
+
+  function decodeCompactAutosaveDoc(raw) {
+    const doc = BlkParser.createEmptyDoc();
+    if (!raw || typeof raw !== 'object') return doc;
+    doc.docType = raw.docType || 'sight';
+    doc.hasSynthesizedStatic = !!raw.hasSynthesizedStatic;
+    if (Array.isArray(raw.modifiedHeaderKeys)) {
+      doc.modifiedHeaderKeys = new Set(raw.modifiedHeaderKeys);
+    }
+    if (raw.header && typeof raw.header === 'object') {
+      doc.header = { ...doc.header, ...raw.header };
+    }
+    if (Array.isArray(raw.distances)) doc.distances = raw.distances;
+    if (Array.isArray(raw.ballistics)) {
+      doc.ballistics = raw.ballistics.map((b) => ({ ...b, id: BlkParser.nextId('bullet') }));
+    }
+    if (raw.hudWidgets && typeof raw.hudWidgets === 'object') {
+      doc.hudWidgets = raw.hudWidgets;
+    }
+    if (raw.rawExtras && typeof raw.rawExtras === 'object') {
+      doc.rawExtras = raw.rawExtras;
+    }
+    doc.lines = (raw.lines || []).map((l) => ({ ...l, id: BlkParser.nextId('line') }));
+    doc.quads = (raw.quads || []).map((q) => ({
+      ...q,
+      id: BlkParser.nextId('quad'),
+      tl: { ...q.tl },
+      tr: { ...q.tr },
+      br: { ...q.br },
+      bl: { ...q.bl }
+    }));
+    doc.circles = (raw.circles || []).map((c) => ({ ...c, id: BlkParser.nextId('circle') }));
+    doc.texts = (raw.texts || []).map((t) => {
+      let col = null;
+      if (typeof t.color === 'string' && t.color.startsWith('#')) {
+        const rgb = hexToRgb(t.color);
+        col = { r: rgb.r, g: rgb.g, b: rgb.b, a: 255 };
+      } else if (Array.isArray(t.color) && t.color.length >= 3) {
+        col = {
+          r: t.color[0] | 0,
+          g: t.color[1] | 0,
+          b: t.color[2] | 0,
+          a: t.color.length >= 4 ? (t.color[3] | 0) : 255
+        };
+      } else if (t.color && typeof t.color === 'object') {
+        col = { ...t.color };
+      }
+      return { ...t, id: BlkParser.nextId('text'), color: col };
+    });
+    return doc;
+  }
+
+  function saveAutosaveNow() {
+    if (state.autosaveTimer) {
+      clearTimeout(state.autosaveTimer);
+      state.autosaveTimer = null;
+    }
+    try {
+      const payload = {
+        v: 1,
+        ts: Date.now(),
+        fileName: state.fileName || 'custom_sight.blk',
+        doc: encodeCompactAutosaveDoc(state.doc)
+      };
+      window.localStorage.setItem(AUTOSAVE_STORAGE_KEY, JSON.stringify(payload));
+    } catch (_err) {
+      // Ignore storage quota / security errors cleanly
+    }
+  }
+
+  function scheduleAutosave() {
+    if (state.autosaveTimer) clearTimeout(state.autosaveTimer);
+    state.autosaveTimer = setTimeout(saveAutosaveNow, 1200);
+  }
+
+  function formatAutosaveAge(ts) {
+    const mins = Math.max(0, Math.round((Date.now() - (ts || 0)) / 60000));
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.round(mins / 60);
+    if (hrs < 48) return `${hrs}h ago`;
+    return `${Math.round(hrs / 24)}d ago`;
+  }
+
+  function checkPendingAutosave() {
+    const banner = $('autosaveBanner');
+    if (!banner) return;
+    try {
+      const rawStr = window.localStorage.getItem(AUTOSAVE_STORAGE_KEY);
+      if (!rawStr) {
+        banner.hidden = true;
+        return;
+      }
+      const parsed = JSON.parse(rawStr);
+      const d = parsed?.doc;
+      const total = d ? ((d.lines?.length || 0) + (d.quads?.length || 0) + (d.circles?.length || 0) + (d.texts?.length || 0)) : 0;
+      if (!parsed || !d || total === 0) {
+        banner.hidden = true;
+        return;
+      }
+      const name = parsed.fileName || 'custom_sight.blk';
+      if ($('autosaveBannerText')) {
+        $('autosaveBannerText').textContent = `Unsaved session: ${name} (${total.toLocaleString()} items, ${formatAutosaveAge(parsed.ts)})`;
+      }
+      banner.hidden = false;
+    } catch (_err) {
+      banner.hidden = true;
+    }
+  }
+
+  function restoreAutosaveSession() {
+    try {
+      const rawStr = window.localStorage.getItem(AUTOSAVE_STORAGE_KEY);
+      if (!rawStr) return;
+      const parsed = JSON.parse(rawStr);
+      if (!parsed?.doc) return;
+      state.doc = decodeCompactAutosaveDoc(parsed.doc);
+      state.fileHandle = null;
+      state.fileName = parsed.fileName || 'recovered_sight.blk';
+      invalidateDocCaches();
+      state.selection.clear();
+      state.lastTraceIds.clear();
+      $('activeFileName').textContent = state.fileName;
+      syncHeaderUIFromDoc();
+      syncRadialPanelUIFromDoc();
+      if (typeof syncHudPresetUIFromDoc === 'function') syncHudPresetUIFromDoc();
+      if (typeof refreshHudBackdropDoc === 'function') refreshHudBackdropDoc();
+      autoConfigurePreviewForDoc();
+      resetHistory();
+      updateSelectionUI();
+      fitView();
+      if ($('autosaveBanner')) $('autosaveBanner').hidden = true;
+      showToast(`Restored session: ${state.fileName}`);
+    } catch (err) {
+      showToast(`Failed to restore session: ${err.message}`, 'error');
+    }
+  }
+
+  function dismissAutosaveBanner() {
+    try {
+      window.localStorage.removeItem(AUTOSAVE_STORAGE_KEY);
+    } catch (_err) {
+      // Ignore
+    }
+    if ($('autosaveBanner')) $('autosaveBanner').hidden = true;
+  }
+
+  function exportPngScreenshot(e) {
+    const is4k = !!(e && e.shiftKey);
     const base = state.fileName.replace(/\.blk$/i, '');
-    a.href = url;
-    a.download = `${base}_preview.png`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    showToast(`Exported ${base}_preview.png`);
+
+    if (!is4k) {
+      panInteractive = false;
+      zoomInteractive = false;
+      sceneCacheDirty = true;
+      vectorCache.dirty = true;
+      activeDragCache.dirty = true;
+      render();
+      try {
+        const url = canvas.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${base}_preview.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        showToast(`Exported ${base}_preview.png (Tip: Shift+Click PNG for 4K 16:9 export)`);
+      } catch (err) {
+        showToast(`PNG export failed: ${err.message}`, 'error');
+      }
+      return;
+    }
+
+    const expW = 3840;
+    const expH = 2160;
+    const tmpCanvas = document.createElement('canvas');
+    tmpCanvas.width = expW;
+    tmpCanvas.height = expH;
+    const tmpCtx = tmpCanvas.getContext('2d', { alpha: false });
+
+    const prevCanvasW = canvasW;
+    const prevCanvasH = canvasH;
+    const prevDpr = dpr;
+    const prevCtx = ctx;
+    const prevCam = { ...state.cam };
+    const prevSelection = state.selection;
+
+    try {
+      canvasW = expW;
+      canvasH = expH;
+      dpr = 1;
+      ctx = tmpCtx;
+      state.cam = { x: 0, y: 0, scale: expH, viewRot: 0 };
+      state.selection = new Set();
+
+      tmpCtx.save();
+      tmpCtx.setTransform(1, 0, 0, 1, 0, 0);
+      const theme = getThemeColors();
+      renderBackdropLayers(theme);
+      drawVectorElementsToContext(tmpCtx, {
+        theme,
+        halfCW: expW * 0.5,
+        halfCH: expH * 0.5,
+        camX: 0,
+        camY: 0,
+        camS: expH,
+        fastMode: false,
+        includeTracePreview: true
+      });
+      renderHudWidgetsOverlay(theme);
+      tmpCtx.restore();
+
+      const url = tmpCanvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${base}_4k.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast(`Exported 4K 16:9 ${base}_4k.png (3840×2160)`);
+    } catch (err) {
+      showToast(`4K PNG export failed: ${err.message}`, 'error');
+    } finally {
+      canvasW = prevCanvasW;
+      canvasH = prevCanvasH;
+      dpr = prevDpr;
+      ctx = prevCtx;
+      state.cam = prevCam;
+      state.selection = prevSelection;
+      vectorCache.dirty = true;
+      sceneCacheDirty = true;
+      requestRender();
+    }
   }
 
   // =========================================================================
@@ -10992,28 +14702,31 @@
 
   function updateToolHint() {
     const hints = {
-      select: 'Click or drag to select, Shift+Click multi-select, drag handles to scale or rotate, arrow keys nudge, Ctrl+C/V copy/paste',
-      line: 'Click-drag or click two points to draw a line — Hold Shift to snap 15° angles',
-      polyline: 'Click vertices — Backspace or Right-Click undoes last point, double-click or Enter to finish',
-      spline: 'Click control points, click orange start dot to close loop — Backspace or Right-Click undoes, double-click or Enter to finish',
-      freehand: 'Click & drag to draw freely — Adjust Stabilizer and Taper Ends in Tool Options',
-      polygon: 'Click 3+ vertices to create filled quads — Backspace or Right-Click undoes, click orange dot, double-click, or Enter to fill',
-      rect: 'Click & drag to draw a rectangle — Hold Shift for a perfect square',
-      circle: 'Click center and drag radius — Supports Native WT Circle, Segmented Lines, or Filled Quads',
-      shape: 'Click center and drag radius to stamp Chevron, Star, N-Gon, or Tactical Cross — Hold Shift to rotate',
-      text: 'Click anywhere on the sight to place a War Thunder text label',
-      eraser: 'Click or drag across lines, quads, circles, or text to erase them',
-      pan: 'Drag to pan viewport — Scroll wheel to zoom, or hold Spacebar from any tool'
+      select: 'Click or drag/lasso to select, Shift+Click multi-select, drag handles to scale or rotate, arrow keys nudge, Ctrl+C/V copy/paste',
+      line: 'Click-drag or click two points to draw a line. Hold Shift to snap 15° angles',
+      polyline: 'Click vertices. Backspace or Right-Click undoes last point, double-click or Enter to finish',
+      spline: 'Click control points, click orange start dot to close loop. Backspace or Right-Click undoes, double-click or Enter to finish',
+      freehand: 'Click & drag to draw freely. Adjust Stabilizer, Taper Ends, and Round Caps in Tool Options',
+      polygon: 'Click 3+ vertices to create filled quads. Backspace or Right-Click undoes, click orange dot, double-click, or Enter to fill',
+      hatchfill: 'Click enclosed region (Auto-Flood Region) or click vertices + Enter/dbl-click (Custom Polygon) to shade or fill',
+      rect: 'Click & drag to draw a rectangle. Hold Shift for a perfect square',
+      circle: 'Click center and drag radius. Supports Native WT Circle, Segmented Lines, or Filled Quads',
+      shape: 'Click center and drag radius to stamp Chevron, Star, N-Gon, Cross, Sparkle, Heart, or Check. Hold Shift to rotate',
+      text: 'Click anywhere to place a WT text label, sight glyph (┒ ┪ ┃), RGBA dot, or vectorized font strokes',
+      eraser: 'Click or drag across lines, quads, circles, or text for Precision Slice or Delete Whole',
+      pan: 'Drag to pan viewport. Scroll wheel to zoom, or hold Spacebar from any tool'
     };
     $('toolHint').textContent = hints[state.tool] || '';
   }
 
   function updateToolOptionsVisibility() {
     const t = state.tool;
+    let anyVisible = false;
     document.querySelectorAll('[data-opt]').forEach((el) => {
       const opt = el.dataset.opt;
       let show = false;
-      if (opt === 'freehand') show = t === 'freehand';
+      if (opt === 'select') show = t === 'select';
+      else if (opt === 'freehand') show = t === 'freehand';
       else if (opt === 'freehand-width') {
         show = (t === 'freehand' && state.options.brushMode === 'quadRibbon') ||
                (t === 'spline' && state.options.splineMode === 'quadRibbon');
@@ -11022,9 +14735,38 @@
       else if (opt === 'circle') show = t === 'circle' && state.options.shapeMode !== 'nativeCircle';
       else if (opt === 'circle-arc') show = t === 'circle';
       else if (opt === 'stamp') show = t === 'shape';
+      else if (opt === 'hatchfill') show = t === 'hatchfill';
       else if (opt === 'eraser') show = t === 'eraser';
       el.hidden = !show;
+      if (show) anyVisible = true;
     });
+
+    const box = $('toolOptionsBox');
+    if (box) box.hidden = !anyVisible;
+
+    const titleEl = $('toolOptionsTitle');
+    if (titleEl) {
+      const titles = {
+        select: 'Select Options',
+        freehand: 'Brush Options',
+        spline: 'Spline Options',
+        rect: 'Rectangle Options',
+        circle: 'Circle / Arc',
+        shape: 'Stamp Options',
+        hatchfill: 'Shade & Fill',
+        eraser: 'Eraser Options'
+      };
+      titleEl.textContent = titles[t] || 'Active Tool Options';
+    }
+
+    if (t === 'hatchfill') {
+      const outMode = state.options.hatchOutput;
+      const inMode = state.options.hatchInput;
+      if ($('hatchWidthRow')) $('hatchWidthRow').hidden = outMode !== 'quads';
+      if ($('hatchAngleRow')) $('hatchAngleRow').hidden = outMode === 'solid';
+      if ($('hatchSpacingRow')) $('hatchSpacingRow').hidden = outMode === 'solid';
+      if ($('wandGapRow')) $('wandGapRow').hidden = inMode !== 'wand';
+    }
 
     const nativeOpt = $('selShapeMode').querySelector('option[value="nativeCircle"]');
     if (nativeOpt) {
@@ -11082,6 +14824,7 @@
     updateMotionLegend();
     updateLayerLegend();
     updatePrimarySaveButtonState();
+    updateTraceBudgetUI();
   }
 
   function updateSelectionUI(membershipChanged = true) {
@@ -11174,6 +14917,17 @@
       setNumField('numSelRadSpeed', spdSame, spdFirst, 'speed');
     }
 
+    const selTexts = entries.filter((e) => e.kind === 'text');
+    if ($('selTextStyleBox')) {
+      $('selTextStyleBox').hidden = selTexts.length === 0;
+      if (selTexts.length > 0) {
+        const refColored = selTexts.find((e) => e.item.color)?.item.color || { r: 52, g: 211, b: 153, a: 255 };
+        if ($('colSelTextColor')) $('colSelTextColor').value = rgbToHex(refColored.r, refColored.g, refColored.b);
+        if ($('rngSelTextAlpha')) $('rngSelTextAlpha').value = String(refColored.a ?? 255);
+        if ($('lblSelTextAlpha')) $('lblSelTextAlpha').textContent = formatAlphaPct(refColored.a ?? 255);
+      }
+    }
+
     const editor = $('singleItemEditor');
     editor.innerHTML = '';
 
@@ -11244,9 +14998,33 @@
         row.appendChild(lbl);
         row.appendChild(inp);
         editor.appendChild(row);
+
+        const alignRow = document.createElement('div');
+        alignRow.className = 'field-row';
+        const alignLbl = document.createElement('label');
+        alignLbl.textContent = 'Align';
+        const alignSel = document.createElement('select');
+        for (const [val, text] of [['-1', 'Left (-1)'], ['0', 'Center (0)'], ['1', 'Right (+1)']]) {
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = text;
+          alignSel.appendChild(opt);
+        }
+        alignSel.value = String(item.align ?? 0);
+        alignSel.disabled = locked;
+        alignSel.addEventListener('change', () => {
+          if (isLayerLocked(item.layer)) return;
+          item.align = parseInt(alignSel.value, 10) || 0;
+          pushHistory();
+          requestRender();
+        });
+        alignRow.appendChild(alignLbl);
+        alignRow.appendChild(alignSel);
+        editor.appendChild(alignRow);
+
         addNumRow('X', item.x, 0.005, (v) => (item.x = v));
         addNumRow('Y', item.y, 0.005, (v) => (item.y = v));
-        addNumRow('Size', item.size, 0.1, (v) => (item.size = Math.max(0.1, v)));
+        addNumRow('Size', item.size, 0.05, (v) => (item.size = Math.max(0.01, v)));
       }
     }
   }
@@ -11521,8 +15299,10 @@
     // Topbar actions
     $('btnUndo').addEventListener('click', undo);
     $('btnRedo').addEventListener('click', redo);
-    $('btnExportPng').addEventListener('click', exportPngScreenshot);
+    $('btnExportPng').addEventListener('click', (e) => exportPngScreenshot(e));
     $('btnSaveBlk').addEventListener('click', () => saveBlkFile());
+    $('btnRestoreAutosave')?.addEventListener('click', restoreAutosaveSession);
+    $('btnDismissAutosave')?.addEventListener('click', dismissAutosaveBanner);
 
     // Preview mode buttons
     let lastNonMotionMode = 'day';
@@ -11552,17 +15332,29 @@
     document.querySelectorAll('.tool-btn').forEach((btn) => {
       btn.addEventListener('click', () => setTool(btn.dataset.tool));
     });
+    const btnToggleToolOpts = $('btnToggleToolOptions');
+    if (btnToggleToolOpts) {
+      btnToggleToolOpts.addEventListener('click', () => {
+        const box = $('toolOptionsBox');
+        if (!box) return;
+        const collapsed = box.classList.toggle('collapsed');
+        btnToggleToolOpts.setAttribute('aria-expanded', String(!collapsed));
+      });
+    }
     $('btnDuplicate').addEventListener('click', () => duplicateSelected(0.015));
     $('btnFlipH').addEventListener('click', () => flipSelected('h'));
     $('btnFlipV').addEventListener('click', () => flipSelected('v'));
     $('btnMirrorCloneX').addEventListener('click', () => mirrorCloneSelected('x'));
     $('btnDelete').addEventListener('click', deleteSelected);
 
-    // Viewport HUD zoom
+    // Viewport HUD zoom & visual rotation
     $('btnZoomIn').addEventListener('click', () => zoomBy(1.25));
     $('btnZoomOut').addEventListener('click', () => zoomBy(1 / 1.25));
     $('btnFitView').addEventListener('click', fitView);
     $('btnCenterOrigin').addEventListener('click', centerOrigin);
+    $('btnViewRotCCW')?.addEventListener('click', () => setVisualRotationDeg((state.cam.viewRot || 0) - 15));
+    $('btnViewRotReset')?.addEventListener('click', () => setVisualRotationDeg(0));
+    $('btnViewRotCW')?.addEventListener('click', () => setVisualRotationDeg((state.cam.viewRot || 0) + 15));
     if (elBtnDebugStats) {
       elBtnDebugStats.addEventListener('click', () => {
         debugPerf.enabled = !debugPerf.enabled;
@@ -11619,6 +15411,12 @@
       });
     }
     $('chkShowTicks').addEventListener('change', (e) => { state.options.showTicks = e.target.checked; requestRender(); });
+    $('chkContrastHalo')?.addEventListener('change', (e) => {
+      state.options.contrastHalo = e.target.checked;
+      vectorCache.dirty = true;
+      activeDragCache.dirty = true;
+      requestViewRender();
+    });
     $('numGridStep').addEventListener('change', (e) => {
       state.options.gridStep = Math.max(0.0005, parseFloat(e.target.value) || 0.025);
       requestRender();
@@ -11642,6 +15440,12 @@
     }
 
     // Tool options
+    $('selMarqueeMode')?.addEventListener('change', (e) => {
+      state.options.marqueeMode = e.target.value === 'lasso' ? 'lasso' : 'rect';
+    });
+    $('selSelectFilter')?.addEventListener('change', (e) => {
+      state.options.selectFilter = e.target.value || 'all';
+    });
     $('selBrushMode').addEventListener('change', (e) => {
       state.options.brushMode = e.target.value;
       updateToolOptionsVisibility();
@@ -11661,6 +15465,9 @@
     });
     $('chkBrushTaper').addEventListener('change', (e) => {
       state.options.brushTaper = e.target.checked;
+    });
+    $('chkBrushRoundCaps')?.addEventListener('change', (e) => {
+      state.options.brushRoundCaps = e.target.checked;
     });
     $('selSplineMode').addEventListener('change', (e) => {
       state.options.splineMode = e.target.value;
@@ -11694,6 +15501,44 @@
       $('lblStampInner').textContent = state.options.stampInner.toFixed(2);
     });
 
+    $('selHatchInput')?.addEventListener('change', (e) => {
+      state.options.hatchInput = e.target.value === 'poly' ? 'poly' : 'wand';
+      state.polyPoints = [];
+      updateToolOptionsVisibility();
+      requestOverlayRender();
+    });
+    $('selHatchOutput')?.addEventListener('change', (e) => {
+      state.options.hatchOutput = e.target.value || 'lines';
+      updateToolOptionsVisibility();
+    });
+    $('rngHatchAngle')?.addEventListener('input', (e) => {
+      state.options.hatchAngle = parseInt(e.target.value, 10) || 0;
+      if ($('lblHatchAngle')) $('lblHatchAngle').textContent = `${state.options.hatchAngle}°`;
+    });
+    $('rngHatchSpacing')?.addEventListener('input', (e) => {
+      state.options.hatchSpacing = parseFloat(e.target.value) || 0.012;
+      if ($('lblHatchSpacing')) $('lblHatchSpacing').textContent = state.options.hatchSpacing.toFixed(3);
+    });
+    $('rngHatchWidth')?.addEventListener('input', (e) => {
+      state.options.hatchWidth = parseFloat(e.target.value) || 0.004;
+      if ($('lblHatchWidth')) $('lblHatchWidth').textContent = state.options.hatchWidth.toFixed(4);
+    });
+    $('rngWandGap')?.addEventListener('input', (e) => {
+      state.options.wandGapPx = parseInt(e.target.value, 10) || 2;
+      if ($('lblWandGap')) $('lblWandGap').textContent = `${state.options.wandGapPx}px`;
+    });
+    $('btnHatchEyedropper')?.addEventListener('click', () => {
+      state.eyedropper = { target: 'hatch' };
+      canvas.classList.add('eyedropper-active');
+      showToast('Click canvas or reference image to map brightness → hatch spacing');
+    });
+
+    $('selEraserMode')?.addEventListener('change', (e) => {
+      state.options.eraserMode = e.target.value === 'whole' ? 'whole' : 'split';
+    });
+    $('selEraserFilter')?.addEventListener('change', (e) => {
+      state.options.eraserFilter = e.target.value || 'all';
+    });
     $('rngEraserRadius').addEventListener('input', (e) => {
       state.options.eraserRadius = parseInt(e.target.value, 10);
       $('lblEraserRadius').textContent = `${state.options.eraserRadius}px`;
@@ -11705,17 +15550,80 @@
     $('btnRefClear').addEventListener('click', () => {
       state.refImage.img = null;
       state.refImage.name = '';
-      state.traceCrop = { active: false, editing: false, x0: 0, y0: 0, x1: 1, y1: 1 };
-      state.tracePreview.lines = [];
-      state.tracePreview.quads = [];
-      state.tracePreview.maskCanvas = null;
-      $('chkTraceCropMode').checked = false;
-      $('btnTraceCropReset').disabled = true;
-      $('tracePreviewStats').textContent = 'Ready';
-      $('btnRefClear').disabled = true;
-      $('btnAutoTrace').disabled = true;
+      resetColorDotsRun();
+      if (!getActiveRefImage()) {
+        state.traceCrop = { active: false, editing: false, x0: 0, y0: 0, x1: 1, y1: 1 };
+        state.tracePreview.lines = [];
+        state.tracePreview.quads = [];
+        state.tracePreview.texts = [];
+        state.tracePreview.maskCanvas = null;
+        state.tracePreview.meta = { outlines: 0, hatch: 0, solid: 0, gridW: 0, gridH: 0, capped: false };
+        $('chkTraceCropMode').checked = false;
+        $('btnTraceCropReset').disabled = true;
+        $('tracePreviewStats').textContent = 'Ready';
+      } else {
+        scheduleLiveTracePreview();
+      }
+      syncToneImageUI();
+      updateTraceBudgetUI();
       requestRender();
     });
+
+    // Optional Paired Tone / Shading Image controls
+    $('btnToneUpload')?.addEventListener('click', () => $('fileToneImg')?.click());
+    $('fileToneImg')?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) loadToneImageFile(file);
+      e.target.value = '';
+    });
+    $('btnToneSwap')?.addEventListener('click', swapPrimaryAndToneImages);
+    $('btnToneClear')?.addEventListener('click', () => {
+      state.toneImage.img = null;
+      state.toneImage.name = '';
+      state.toneImage.visible = false;
+      state.toneImage.offsetX = 0;
+      state.toneImage.offsetY = 0;
+      state.toneImage.scaleMult = 1.0;
+      if ($('selTraceMode')?.value === 'colorDots') {
+        resetColorDotsRun();
+      }
+      if (!getActiveRefImage()) {
+        state.tracePreview.lines = [];
+        state.tracePreview.quads = [];
+        state.tracePreview.texts = [];
+        state.tracePreview.maskCanvas = null;
+        state.tracePreview.meta = { outlines: 0, hatch: 0, solid: 0, gridW: 0, gridH: 0, capped: false };
+        $('tracePreviewStats').textContent = 'Ready';
+      } else {
+        scheduleLiveTracePreview();
+      }
+      syncToneImageUI();
+      updateTraceBudgetUI();
+      requestRender();
+    });
+    $('chkToneVis')?.addEventListener('change', (e) => { state.toneImage.visible = e.target.checked; requestRender(); });
+    $('rngToneOpacity')?.addEventListener('input', (e) => {
+      state.toneImage.opacity = parseFloat(e.target.value) || 0.45;
+      $('lblToneOpacity').textContent = `${Math.round(state.toneImage.opacity * 100)}%`;
+      requestRender();
+    });
+    $('numToneOffX')?.addEventListener('change', (e) => {
+      state.toneImage.offsetX = parseFloat(e.target.value) || 0;
+      scheduleLiveTracePreview();
+      requestRender();
+    });
+    $('numToneOffY')?.addEventListener('change', (e) => {
+      state.toneImage.offsetY = parseFloat(e.target.value) || 0;
+      scheduleLiveTracePreview();
+      requestRender();
+    });
+    $('rngToneScale')?.addEventListener('input', (e) => {
+      state.toneImage.scaleMult = parseFloat(e.target.value) || 1;
+      $('lblToneScale').textContent = `${state.toneImage.scaleMult.toFixed(2)}x`;
+      scheduleLiveTracePreview();
+      requestRender();
+    });
+    syncToneImageUI();
     $('chkRefVis').addEventListener('change', (e) => { state.refImage.visible = e.target.checked; requestRender(); });
     $('chkRefEditOnCanvas').addEventListener('change', (e) => { state.refImage.editOnCanvas = e.target.checked; requestRender(); });
     $('rngRefOpacity').addEventListener('input', (e) => {
@@ -11767,80 +15675,261 @@
     });
 
     // Auto-Trace Slider Listeners (with live preview updates)
+    const FLATTEN_LABELS = ['Off', 'Soft', 'Medium', 'Strong', 'Heavy Cel'];
+
+    function updateToneRampBar() {
+      const bar = $('toneRampBar');
+      if (!bar) return;
+      const bands = parseInt($('selToneBands')?.value, 10) || 4;
+      const pLight = Math.round(((parseInt($('rngToneThreshLight')?.value, 10) || 218) / 255) * 100);
+      const pMid = Math.round(((parseInt($('rngToneThreshMid')?.value, 10) || 152) / 255) * 100);
+      const pDark = Math.round(((parseInt($('rngToneThreshDark')?.value, 10) || 108) / 255) * 100);
+      const pSolid = Math.round(((parseInt($('rngToneThreshSolid')?.value, 10) || 58) / 255) * 100);
+
+      if (bands === 3) {
+        bar.style.background = `linear-gradient(90deg, #0b0c0e 0%, #0b0c0e ${pSolid}%, #4a5364 ${pSolid}%, #4a5364 ${pLight}%, #eceff4 ${pLight}%, #eceff4 100%)`;
+      } else if (bands === 5) {
+        bar.style.background = `linear-gradient(90deg, #0b0c0e 0%, #0b0c0e ${pSolid}%, #2e3440 ${pSolid}%, #2e3440 ${pDark}%, #566073 ${pDark}%, #566073 ${pMid}%, #98a2b3 ${pMid}%, #98a2b3 ${pLight}%, #eceff4 ${pLight}%, #eceff4 100%)`;
+      } else {
+        bar.style.background = `linear-gradient(90deg, #0b0c0e 0%, #0b0c0e ${pSolid}%, #3c4352 ${pSolid}%, #3c4352 ${pMid}%, #8e97a8 ${pMid}%, #8e97a8 ${pLight}%, #eceff4 ${pLight}%, #eceff4 100%)`;
+      }
+    }
+
+    function enforceToneThresholdOrder(changedId) {
+      const bands = parseInt($('selToneBands')?.value, 10) || 4;
+      let vLight = parseInt($('rngToneThreshLight')?.value, 10) || 218;
+      let vMid = parseInt($('rngToneThreshMid')?.value, 10) || 152;
+      let vDark = parseInt($('rngToneThreshDark')?.value, 10) || 108;
+      let vSolid = parseInt($('rngToneThreshSolid')?.value, 10) || 58;
+      const gap = 8;
+
+      if (bands === 3) {
+        if (changedId === 'rngToneThreshLight') vSolid = Math.min(vSolid, vLight - gap);
+        else vLight = Math.max(vLight, vSolid + gap);
+      } else if (bands === 4) {
+        if (changedId === 'rngToneThreshLight') {
+          vMid = Math.min(vMid, vLight - gap);
+          vSolid = Math.min(vSolid, vMid - gap);
+        } else if (changedId === 'rngToneThreshMid') {
+          vLight = Math.max(vLight, vMid + gap);
+          vSolid = Math.min(vSolid, vMid - gap);
+        } else {
+          vMid = Math.max(vMid, vSolid + gap);
+          vLight = Math.max(vLight, vMid + gap);
+        }
+      } else {
+        if (changedId === 'rngToneThreshLight') {
+          vMid = Math.min(vMid, vLight - gap);
+          vDark = Math.min(vDark, vMid - gap);
+          vSolid = Math.min(vSolid, vDark - gap);
+        } else if (changedId === 'rngToneThreshMid') {
+          vLight = Math.max(vLight, vMid + gap);
+          vDark = Math.min(vDark, vMid - gap);
+          vSolid = Math.min(vSolid, vDark - gap);
+        } else if (changedId === 'rngToneThreshDark') {
+          vMid = Math.max(vMid, vDark + gap);
+          vLight = Math.max(vLight, vMid + gap);
+          vSolid = Math.min(vSolid, vDark - gap);
+        } else {
+          vDark = Math.max(vDark, vSolid + gap);
+          vMid = Math.max(vMid, vDark + gap);
+          vLight = Math.max(vLight, vMid + gap);
+        }
+      }
+
+      if ($('rngToneThreshLight')) { $('rngToneThreshLight').value = String(vLight); $('lblToneThreshLight').textContent = String(vLight); }
+      if ($('rngToneThreshMid')) { $('rngToneThreshMid').value = String(vMid); $('lblToneThreshMid').textContent = String(vMid); }
+      if ($('rngToneThreshDark')) { $('rngToneThreshDark').value = String(vDark); $('lblToneThreshDark').textContent = String(vDark); }
+      if ($('rngToneThreshSolid')) { $('rngToneThreshSolid').value = String(vSolid); $('lblToneThreshSolid').textContent = String(vSolid); }
+      updateToneRampBar();
+    }
+
     function updateTraceModeVisibility() {
       const m = $('selTraceMode').value;
-      $('traceSolidRadRow').hidden = m !== 'hybrid';
-      $('traceSolidStyleRow').hidden = m !== 'hybrid' && m !== 'marching';
+      const mangaOutline = $('selMangaOutline')?.value || 'centerline';
+      const effectiveMode = m === 'manga' ? mangaOutline : m;
+      const isManga = m === 'manga';
+      const isColorDots = m === 'colorDots';
+      const resMode = $('selTraceResMode')?.value || 'custom';
+      const bands = parseInt($('selToneBands')?.value, 10) || 4;
+      const solidToneStyle = $('selToneSolidStyle')?.value || 'rotatedQuads';
+      const clipOutlines = !!$('chkToneClipOutlines')?.checked;
+
+      $('traceSolidRadRow').hidden = isColorDots || effectiveMode !== 'hybrid';
+      $('traceSolidStyleRow').hidden = isColorDots || (effectiveMode !== 'hybrid' && effectiveMode !== 'marching');
+      if ($('traceMangaControls')) $('traceMangaControls').hidden = !isManga;
+      if ($('traceColorDotsControls')) $('traceColorDotsControls').hidden = !isColorDots;
+      if ($('traceResSliderRow')) $('traceResSliderRow').hidden = isColorDots || resMode !== 'custom';
+      if ($('traceResAutoRow')) $('traceResAutoRow').hidden = isColorDots || resMode === 'custom';
+
+      document.querySelectorAll('.trace-outline-row').forEach((el) => {
+        el.hidden = isColorDots || (isManga && mangaOutline === 'none');
+      });
+      document.querySelectorAll('.trace-mono-row, .trace-mono-chip').forEach((el) => {
+        el.hidden = isColorDots;
+      });
+
+      if ($('toneThreshMidRow')) $('toneThreshMidRow').hidden = bands < 4;
+      if ($('toneThreshDarkRow')) $('toneThreshDarkRow').hidden = bands < 5;
+      if ($('toneSpaceMidRow')) $('toneSpaceMidRow').hidden = bands < 5;
+      if ($('toneSpaceDenseRow')) $('toneSpaceDenseRow').hidden = bands < 4;
+      if ($('toneOutlineMarginRow')) $('toneOutlineMarginRow').hidden = !clipOutlines || mangaOutline === 'none';
+      if ($('toneSolidStripRow')) $('toneSolidStripRow').hidden = solidToneStyle !== 'rotatedQuads' && solidToneStyle !== 'mergedRects';
+
+      updateToneRampBar();
+      updateTraceBudgetUI();
     }
     updateTraceModeVisibility();
 
+    const triggerTracePreviewUpdate = () => {
+      $('chkTraceLivePreview').checked = true;
+      scheduleLiveTracePreview();
+    };
+
     $('selTraceMode').addEventListener('change', () => {
+      if ($('selTraceMode').value !== 'colorDots') {
+        stopColorDotsGeneration(false);
+        state.tracePreview.texts = [];
+        state.tracePreview.version++;
+      }
       updateTraceModeVisibility();
-      $('chkTraceLivePreview').checked = true;
-      scheduleLiveTracePreview();
+      triggerTracePreviewUpdate();
     });
-    $('selTraceOutput').addEventListener('change', () => {
-      $('chkTraceLivePreview').checked = true;
-      scheduleLiveTracePreview();
+    $('selMangaOutline')?.addEventListener('change', () => {
+      updateTraceModeVisibility();
+      triggerTracePreviewUpdate();
     });
-    $('selTraceSolidStyle').addEventListener('change', () => {
-      $('chkTraceLivePreview').checked = true;
-      scheduleLiveTracePreview();
+    $('selTraceResMode')?.addEventListener('change', () => {
+      updateTraceModeVisibility();
+      triggerTracePreviewUpdate();
     });
-    $('selTracePreviewStyle').addEventListener('change', () => {
-      $('chkTraceLivePreview').checked = true;
-      scheduleLiveTracePreview();
+    $('selTraceOutput').addEventListener('change', triggerTracePreviewUpdate);
+    $('selTraceSolidStyle').addEventListener('change', triggerTracePreviewUpdate);
+    $('selTracePreviewStyle').addEventListener('change', triggerTracePreviewUpdate);
+    $('chkTraceTrueWidth')?.addEventListener('change', () => {
+      vectorCache.dirty = true;
+      requestViewRender();
     });
+    $('chkTraceReplace')?.addEventListener('change', updateTraceBudgetUI);
     $('rngTraceSens').addEventListener('input', (e) => {
       $('lblTraceSens').textContent = `${e.target.value}%`;
-      $('chkTraceLivePreview').checked = true;
-      scheduleLiveTracePreview();
+      triggerTracePreviewUpdate();
     });
     $('rngTraceContrast').addEventListener('input', (e) => {
       $('lblTraceContrast').textContent = `${parseFloat(e.target.value).toFixed(1)}x`;
-      $('chkTraceLivePreview').checked = true;
-      scheduleLiveTracePreview();
+      triggerTracePreviewUpdate();
     });
     $('rngTraceRes').addEventListener('input', (e) => {
       $('lblTraceRes').textContent = `${e.target.value}px`;
-      $('chkTraceLivePreview').checked = true;
-      scheduleLiveTracePreview();
+      triggerTracePreviewUpdate();
     });
     $('rngTraceSimplify').addEventListener('input', (e) => {
       $('lblTraceSimplify').textContent = `${parseFloat(e.target.value).toFixed(2)}px`;
-      $('chkTraceLivePreview').checked = true;
-      scheduleLiveTracePreview();
+      triggerTracePreviewUpdate();
     });
     $('rngTraceMinLen').addEventListener('input', (e) => {
       $('lblTraceMinLen').textContent = `${e.target.value}px`;
-      $('chkTraceLivePreview').checked = true;
-      scheduleLiveTracePreview();
+      triggerTracePreviewUpdate();
     });
     $('rngTraceSpur').addEventListener('input', (e) => {
       $('lblTraceSpur').textContent = `${e.target.value}px`;
-      $('chkTraceLivePreview').checked = true;
-      scheduleLiveTracePreview();
+      triggerTracePreviewUpdate();
     });
     $('rngTraceSolidRad').addEventListener('input', (e) => {
       $('lblTraceSolidRad').textContent = `${parseFloat(e.target.value).toFixed(1)}px`;
-      $('chkTraceLivePreview').checked = true;
-      scheduleLiveTracePreview();
+      triggerTracePreviewUpdate();
     });
+
+    // Manga Tone & Hatching listeners
+    $('selToneBands')?.addEventListener('change', () => {
+      enforceToneThresholdOrder('rngToneThreshLight');
+      updateTraceModeVisibility();
+      triggerTracePreviewUpdate();
+    });
+    $('rngToneFlatten')?.addEventListener('input', (e) => {
+      const idx = Math.max(0, Math.min(4, parseInt(e.target.value, 10) || 0));
+      $('lblToneFlatten').textContent = FLATTEN_LABELS[idx] || String(idx);
+      triggerTracePreviewUpdate();
+    });
+    $('rngToneCurve')?.addEventListener('input', (e) => {
+      $('lblToneCurve').textContent = `${parseFloat(e.target.value).toFixed(2)}γ`;
+      triggerTracePreviewUpdate();
+    });
+    for (const id of ['rngToneThreshLight', 'rngToneThreshMid', 'rngToneThreshDark', 'rngToneThreshSolid']) {
+      $(id)?.addEventListener('input', () => {
+        enforceToneThresholdOrder(id);
+        triggerTracePreviewUpdate();
+      });
+    }
+    $('rngToneAngle')?.addEventListener('input', (e) => {
+      $('lblToneAngle').textContent = `${e.target.value}°`;
+      triggerTracePreviewUpdate();
+    });
+    const bindPxSlider = (id, lblId) => {
+      $(id)?.addEventListener('input', (e) => {
+        $(lblId).textContent = `${parseFloat(e.target.value).toFixed(2).replace(/\.?0+$/, '')}px`;
+        triggerTracePreviewUpdate();
+      });
+    };
+    bindPxSlider('rngToneSpaceLight', 'lblToneSpaceLight');
+    bindPxSlider('rngToneSpaceMid', 'lblToneSpaceMid');
+    bindPxSlider('rngToneSpaceDense', 'lblToneSpaceDense');
+    bindPxSlider('rngToneOutlineMargin', 'lblToneOutlineMargin');
+    bindPxSlider('rngToneSolidStrip', 'lblToneSolidStrip');
+
+    $('chkToneCrossHatch')?.addEventListener('change', triggerTracePreviewUpdate);
+    $('chkToneClipOutlines')?.addEventListener('change', () => {
+      updateTraceModeVisibility();
+      triggerTracePreviewUpdate();
+    });
+    $('selToneSolidStyle')?.addEventListener('change', () => {
+      updateTraceModeVisibility();
+      triggerTracePreviewUpdate();
+    });
+
+    $('rngColorDotCount')?.addEventListener('input', (e) => {
+      const v = parseInt(e.target.value, 10) || 4000;
+      if ($('lblColorDotCount')) $('lblColorDotCount').textContent = `${v} dots`;
+      if ($('selTraceMode')?.value === 'colorDots' && state.colorDots.fullElements.length > 0 && !state.colorDots.running) {
+        applyColorDotsPreviewSlice();
+      }
+    });
+    $('rngColorDotCount')?.addEventListener('change', (e) => {
+      const v = parseInt(e.target.value, 10) || 4000;
+      if ($('selTraceMode')?.value === 'colorDots' && getActiveRefImage() && v > state.colorDots.fullElements.length) {
+        scheduleColorDotsRegen(80);
+      }
+    });
+    $('rngColorDotDetail')?.addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value) || 1.5;
+      if ($('lblColorDotDetail')) $('lblColorDotDetail').textContent = `${v.toFixed(1)}x`;
+    });
+    $('rngColorDotDetail')?.addEventListener('change', () => {
+      if ($('selTraceMode')?.value === 'colorDots' && getActiveRefImage()) {
+        scheduleColorDotsRegen(150);
+      }
+    });
+    for (const cdOptId of ['selColorDotRes', 'chkColorDotClamp', 'chkColorDotAlpha']) {
+      $(cdOptId)?.addEventListener('change', () => {
+        if ($('selTraceMode')?.value === 'colorDots' && getActiveRefImage()) {
+          scheduleColorDotsRegen(120);
+        }
+      });
+    }
+    $('btnColorDotsRun')?.addEventListener('click', () => {
+      if (state.colorDots.running) stopColorDotsGeneration(false);
+      else startColorDotsGeneration();
+    });
+
     $('chkTraceLivePreview').addEventListener('change', () => {
       if ($('chkTraceLivePreview').checked) scheduleLiveTracePreview();
       requestRender();
     });
-    $('chkTraceInvert').addEventListener('change', () => {
-      $('chkTraceLivePreview').checked = true;
-      scheduleLiveTracePreview();
-    });
-    $('chkTraceWeldGaps').addEventListener('change', () => {
-      $('chkTraceLivePreview').checked = true;
-      scheduleLiveTracePreview();
-    });
+    $('chkTraceInvert').addEventListener('change', triggerTracePreviewUpdate);
+    $('chkTraceWeldGaps').addEventListener('change', triggerTracePreviewUpdate);
     $('chkTraceCropMode').addEventListener('change', (e) => {
       state.traceCrop.editing = e.target.checked;
-      if (state.traceCrop.editing && !state.refImage.img) {
+      if (state.traceCrop.editing && !getActiveRefImage()) {
         showToast('Load a Reference Image or Sample Art first', 'warn');
       } else if (state.traceCrop.editing) {
         showToast('Drag inside the canvas image to crop trace region');
@@ -11851,6 +15940,7 @@
       state.traceCrop.active = false;
       state.traceCrop.x0 = 0; state.traceCrop.y0 = 0; state.traceCrop.x1 = 1; state.traceCrop.y1 = 1;
       $('btnTraceCropReset').disabled = true;
+      resetColorDotsRun();
       scheduleLiveTracePreview();
       requestRender();
     });
@@ -12085,8 +16175,50 @@
     $('btnSelCenterOrigin').addEventListener('click', () => centerEntriesAtOrigin(getSelectedEntries()));
     $('btnSelMirrorX').addEventListener('click', () => mirrorCloneSelected('x'));
     $('btnSelMirrorY').addEventListener('click', () => mirrorCloneSelected('y'));
+    $('btnSelTransferX')?.addEventListener('click', () => transferSelectedAcrossAxis('x'));
+    $('btnSelTransferY')?.addEventListener('click', () => transferSelectedAcrossAxis('y'));
     $('btnRadialClone').addEventListener('click', radialCloneSelected);
     $('btnSelectConnected').addEventListener('click', selectConnectedChainFromSelection);
+
+    $('rngSelTextAlpha')?.addEventListener('input', (e) => {
+      if ($('lblSelTextAlpha')) $('lblSelTextAlpha').textContent = formatAlphaPct(e.target.value);
+    });
+    $('btnSelTextColorApply')?.addEventListener('click', () => {
+      const rgb = hexToRgb($('colSelTextColor')?.value || '#34d399');
+      const a = parseInt($('rngSelTextAlpha')?.value, 10);
+      const col = { r: rgb.r, g: rgb.g, b: rgb.b, a: Number.isFinite(a) ? a : 255 };
+      let changed = 0;
+      for (const { kind, item } of getSelectedEntries()) {
+        if (kind !== 'text' || isLayerLocked(item.layer)) continue;
+        item.color = { ...col };
+        item.highlight = false;
+        changed++;
+      }
+      if (!changed) return;
+      pushHistory();
+      updateSelectionUI();
+      requestRender();
+      showToast(`Applied custom RGBA color to ${changed} text element(s)`);
+    });
+    $('btnSelTextColorClear')?.addEventListener('click', () => {
+      let changed = 0;
+      for (const { kind, item } of getSelectedEntries()) {
+        if (kind !== 'text' || isLayerLocked(item.layer)) continue;
+        if (item.color) {
+          item.color = null;
+          changed++;
+        }
+      }
+      if (!changed) return;
+      pushHistory();
+      updateSelectionUI();
+      requestRender();
+      showToast(`Cleared custom color on ${changed} text element(s)`);
+    });
+    $('btnSelTextFront')?.addEventListener('click', () => reorderSelectedTexts('front'));
+    $('btnSelTextForward')?.addEventListener('click', () => reorderSelectedTexts('forward'));
+    $('btnSelTextBackward')?.addEventListener('click', () => reorderSelectedTexts('backward'));
+    $('btnSelTextBack')?.addEventListener('click', () => reorderSelectedTexts('back'));
 
     const runSelectionOptimize = (commitHistory, showNotification) => {
       inSelOptimize = true;
@@ -12369,6 +16501,8 @@
         requestRender();
       });
     }
+    $('btnGenSplitAxisH')?.addEventListener('click', () => generateSplitAxis('h'));
+    $('btnGenSplitAxisV')?.addEventListener('click', () => generateSplitAxis('v'));
 
     // Raw .blk Modal
     function refreshRawCodeModal() {
@@ -12386,7 +16520,7 @@
       const fileLabel = targetFmt === 'hud_preset'
         ? `${names.presetFile} (tank_sight_presets)`
         : `${names.reticleFile} (all_tanks / <tank-ID>)`;
-      $('codeStats').textContent = `${fileLabel} — ${lineCount} lines, ${(text.length / 1024).toFixed(1)} KB`;
+      $('codeStats').textContent = `${fileLabel}: ${lineCount} lines, ${(text.length / 1024).toFixed(1)} KB`;
     }
 
     $('btnViewCode').addEventListener('click', () => {
@@ -12752,7 +16886,7 @@
     resetHistory();
     updateSelectionUI();
     fitView();
-    showToast(`Built ${templateId.toUpperCase()} circular rangefinder sight — drag the range slider below!`);
+    showToast(`Built ${templateId.toUpperCase()} circular rangefinder sight; drag the range slider below`);
   }
 
   function bakeActiveRadialScaleToVectors() {
@@ -12902,10 +17036,10 @@
       speed = bullets[0].speed || 935;
       dragK = inferDragK(bullets[0].bulletType, speed);
       const maxFromBullet = Math.max(...bullets.flatMap((b) => (b.distances || []).map((d) => d.dist || 0)), 0);
-      if (maxFromBullet >= 600) maxD = Math.min(6000, Math.ceil(maxFromBullet / 200) * 200);
+      if (maxFromBullet >= 600) maxD = Math.min(MAX_RANGE_PREVIEW_DISTANCE, Math.ceil(maxFromBullet / 200) * 200);
     } else if (state.doc.distances && state.doc.distances.length > 0) {
       const maxFromMain = Math.max(...state.doc.distances.map((d) => d.dist || 0), 0);
-      if (maxFromMain >= 600) maxD = Math.min(6000, Math.ceil(maxFromMain / 200) * 200);
+      if (maxFromMain >= 600) maxD = Math.min(MAX_RANGE_PREVIEW_DISTANCE, Math.ceil(maxFromMain / 200) * 200);
     }
 
     state.rangePreview.speed = speed;
@@ -12919,7 +17053,22 @@
     if (autoOpt) autoOpt.textContent = `Auto (${Math.round(speed)} m/s)`;
     if ($('selPreviewShell')) $('selPreviewShell').value = bullets.length > 0 ? 'doc_bullet:0' : 'auto';
     if ($('rngPreviewDist')) $('rngPreviewDist').max = String(maxD);
+    if ($('numPreviewMaxDist')) $('numPreviewMaxDist').value = String(maxD);
     syncRangePreviewUI();
+  }
+
+  function setPreviewMaxDistance(rawMax) {
+    const parsed = parseFloat(rawMax);
+    if (!Number.isFinite(parsed)) return;
+    const clamped = Math.max(100, Math.min(MAX_RANGE_PREVIEW_DISTANCE, Math.round(parsed)));
+    state.rangePreview.maxDistance = clamped;
+    if (state.rangePreview.distance > clamped) {
+      state.rangePreview.distance = clamped;
+    }
+    if ($('rngPreviewDist')) $('rngPreviewDist').max = String(clamped);
+    if ($('numPreviewMaxDist')) $('numPreviewMaxDist').value = String(clamped);
+    updatePreviewReadouts();
+    requestViewRender();
   }
 
   function setPreviewDistance(dist) {
@@ -12949,6 +17098,8 @@
       $('btnRangePlay').setAttribute('aria-label', state.rangePreview.playing ? 'Pause range sweep' : 'Play range sweep');
     }
     if ($('numPreviewSpeed')) $('numPreviewSpeed').value = String(Math.round(state.rangePreview.speed));
+    if ($('rngPreviewDist')) $('rngPreviewDist').max = String(state.rangePreview.maxDistance);
+    if ($('numPreviewMaxDist')) $('numPreviewMaxDist').value = String(Math.round(state.rangePreview.maxDistance));
     if ($('rngPreviewZoom')) $('rngPreviewZoom').value = String(state.rangePreview.zoomMult);
     if ($('lblPreviewZoom')) $('lblPreviewZoom').textContent = `${state.rangePreview.zoomMult.toFixed(2)}x`;
     if ($('chkPreviewGuides')) $('chkPreviewGuides').checked = !!state.rangePreview.showGuides;
@@ -13030,6 +17181,15 @@
       state.rangePreview.dragK = inferDragK('', state.rangePreview.speed);
       syncRangePreviewUI();
       requestRender();
+    });
+    $('numPreviewMaxDist')?.addEventListener('change', (e) => {
+      setPreviewMaxDistance(e.target.value || 3200);
+    });
+    $('numPreviewMaxDist')?.addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      if (Number.isFinite(val) && val >= 100 && val <= MAX_RANGE_PREVIEW_DISTANCE) {
+        setPreviewMaxDistance(val);
+      }
     });
     $('rngPreviewZoom')?.addEventListener('input', (e) => {
       state.rangePreview.zoomMult = parseFloat(e.target.value) || 1;
@@ -13402,7 +17562,7 @@
     if (!target || target === 'default_sight' || target === 'ariete') {
       if (statusEl) statusEl.textContent = `Backdrop: Built-in ${preset || 'Default_Sight'}`;
     } else {
-      if (statusEl) statusEl.textContent = `Backdrop: "${preset}" not in sights/ (showing Standard — Load Backdrop .blk)`;
+      if (statusEl) statusEl.textContent = `Backdrop: "${preset}" not in sights/ (showing Standard; Load Backdrop .blk)`;
     }
   }
 
@@ -13550,6 +17710,7 @@
     $('btnSaveBothBlk')?.addEventListener('click', () => saveBlkFile('both'));
     $('btnSaveReticleOnly')?.addEventListener('click', () => saveBlkFile('sight'));
     $('btnSavePresetOnly')?.addEventListener('click', () => saveBlkFile('hud_preset'));
+    $('btnSaveZip')?.addEventListener('click', saveZipBundle);
 
     $('btnConvertToClassicSight')?.addEventListener('click', () => {
       state.doc.docType = 'both';
@@ -13968,6 +18129,7 @@
       state.selection.clear();
       const visBase = isLayerVisible('base') && !isLayerLocked('base');
       const visDraw = isLayerVisible('draw') && !isLayerLocked('draw');
+      const filter = state.options.selectFilter || 'all';
       const addSelectable = (arr) => {
         for (let i = 0, len = arr.length; i < len; i++) {
           const item = arr[i];
@@ -13976,10 +18138,10 @@
           }
         }
       };
-      addSelectable(state.doc.quads);
-      addSelectable(state.doc.lines);
-      addSelectable(state.doc.circles);
-      addSelectable(state.doc.texts);
+      if (filter === 'all' || filter === 'quad') addSelectable(state.doc.quads);
+      if (filter === 'all' || filter === 'line') addSelectable(state.doc.lines);
+      if (filter === 'all' || filter === 'circle') addSelectable(state.doc.circles);
+      if (filter === 'all' || filter === 'text') addSelectable(state.doc.texts);
       updateSelectionUI();
       requestViewRender();
       return;
@@ -14034,6 +18196,12 @@
     }
 
     if (e.key === 'Escape') {
+      if (state.eyedropper) {
+        state.eyedropper = null;
+        canvas.classList.remove('eyedropper-active');
+        showToast('Eyedropper canceled');
+        return;
+      }
       if ($('importAdvisoryModal') && !$('importAdvisoryModal').hidden) {
         $('btnAdvisoryCancel')?.click();
         return;
@@ -14065,6 +18233,22 @@
       return;
     }
 
+    if (e.key === '[' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      setVisualRotationDeg((state.cam.viewRot || 0) - 15);
+      return;
+    }
+    if (e.key === ']' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      setVisualRotationDeg((state.cam.viewRot || 0) + 15);
+      return;
+    }
+    if (e.altKey && e.key === '0') {
+      e.preventDefault();
+      setVisualRotationDeg(0);
+      return;
+    }
+
     const toolKeys = {
       v: 'select',
       l: 'line',
@@ -14072,6 +18256,7 @@
       s: 'spline',
       b: 'freehand',
       q: 'polygon',
+      f: 'hatchfill',
       r: 'rect',
       c: 'circle',
       g: 'shape',
@@ -14168,7 +18353,8 @@
       if (state.rangePreview.lastTs) {
         const dt = Math.min(0.05, (ts - state.rangePreview.lastTs) / 1000);
         if (ts >= state.rangePreview.pauseUntil) {
-          let nextD = state.rangePreview.distance + state.rangePreview.playDir * 550 * dt;
+          const sweepSpeed = Math.max(550, state.rangePreview.maxDistance / 5.5);
+          let nextD = state.rangePreview.distance + state.rangePreview.playDir * sweepSpeed * dt;
           if (nextD >= state.rangePreview.maxDistance) {
             nextD = state.rangePreview.maxDistance;
             state.rangePreview.playDir = -1;
@@ -14231,6 +18417,10 @@
   setTool('select');
 
   const initialNames = naturalSortNames(Object.keys(state.sightsCatalog));
+  window.addEventListener('beforeunload', () => {
+    if (state.autosaveTimer) saveAutosaveNow();
+  });
+
   if (initialNames.length > 0) {
     const firstKey = state.sightsCatalog['3.blk'] ? '3.blk' : initialNames[0];
     $('presetSelect').value = firstKey;
@@ -14240,5 +18430,6 @@
     fitView();
   }
 
+  checkPendingAutosave();
   scheduleFrame();
 })();

@@ -869,6 +869,7 @@
             const pos = props.pos ? parseNums(props.pos.rawValue) : [0, 0];
             const size = props.size ? parseFloat(props.size.rawValue) : 1;
             const align = props.align ? parseInt(props.align.rawValue, 10) : 0;
+            const color = props.color ? parseColor(props.color.rawValue) : null;
             const extra = parseRadialAndExtraProps(props);
             doc.texts.push({
               id: nextId('text'),
@@ -881,6 +882,7 @@
               move: extra.moveRadial ? false : (props.move ? parseBool(props.move.rawValue) : false),
               thousandth: props.thousandth ? parseBool(props.thousandth.rawValue) : false,
               highlight: props.highlight ? parseBool(props.highlight.rawValue) : false,
+              color,
               ...extra
             });
           }
@@ -1965,9 +1967,12 @@
         const isMove = !t.moveRadial && !!t.move;
         const th = fmtThousandthProp(t);
         const extra = hasExtraElementProps(t) ? formatExtraElementProps(t) : '';
-        const sizeVal = Math.max(0.05, Number.isFinite(t.size) ? t.size : 1);
+        const sizeVal = Math.max(0.01, Number.isFinite(t.size) ? t.size : 1);
+        const hasColor = !!(t.color && Number.isFinite(t.color.r));
+        const colProp = hasColor ? `color:c=${formatColor(t.color)};` : '';
+        const hlNoProp = (hasColor && !t.highlight) ? 'highlight:b=no;' : '';
         linesOut.push(
-          `  text {text:t=${quoteStr(t.text)};align:i=${Math.round(t.align || 0)};pos:p2=${formatNum(t.x)},${formatNum(t.y)};move:b=${isMove ? 'true' : 'false'};size:r=${formatNum(sizeVal)};${extra}${th}}`
+          `  text {text:t=${quoteStr(t.text)};align:i=${Math.round(t.align || 0)};pos:p2=${formatNum(t.x)},${formatNum(t.y)};move:b=${isMove ? 'true' : 'false'};size:r=${formatNum(sizeVal)};${colProp}${hlNoProp}${extra}${th}}`
         );
       }
       if (hasTexts) linesOut.push('}');

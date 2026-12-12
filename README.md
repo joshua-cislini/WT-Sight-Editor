@@ -13,9 +13,9 @@ Built in compliance with the official [War Thunder CDK Custom Sight Specificatio
 1. [Quick Start & Launching](#1-quick-start--launching)
 2. [Project Files & the `sights/` Example Folder](#2-project-files--the-sights-example-folder)
 3. [Top Bar, Viewport Stage Bar, Canvas & Floating HUD](#3-top-bar-viewport-stage-bar-canvas--floating-hud)
-4. [Left Toolbar: All 12 Tools & Quick Selection Actions](#4-left-toolbar-all-12-tools--quick-selection-actions)
+4. [Left Toolbar: All 13 Tools & Quick Selection Actions](#4-left-toolbar-all-13-tools--quick-selection-actions)
 5. [Right Inspector: Complete Panel-by-Panel Reference](#5-right-inspector-complete-panel-by-panel-reference)
-   - [Panel 1: Drawing & Tool Options](#panel-1-drawing--tool-options)
+   - [Panel 1: Drawing & Grid Options](#panel-1-drawing--grid-options)
    - [Panel 2: Circular Rangefinder (Radial)](#panel-2-circular-rangefinder-radial)
    - [Panel 3: Tank Sight Preset (HUD)](#panel-3-tank-sight-preset-hud)
    - [Panel 4: Ref Image & Auto-Draw](#panel-4-ref-image--auto-draw)
@@ -34,7 +34,7 @@ Built in compliance with the official [War Thunder CDK Custom Sight Specificatio
 
 The live web app is hosted **[here](https://joshua-cislini.github.io/WT-Sight-Editor/)** on GitHub Pages.
 
-You can also run it locally on your own machine—no Node.js, Python, compiler, or server installation is required.
+You can also run it locally on your own machine: no Node.js, Python, compiler, or server installation is required.
 
 ### Option A: Windows Launcher with Automatic `sights/` Folder Sync (Recommended)
 Double-click **`Start-ReticleStudio.bat`**.
@@ -49,7 +49,7 @@ Double-click **`index.html`** directly in Chrome, Edge, Brave, Firefox, or Opera
 ### Option C: Online / GitHub Pages Hosting
 Because the editor runs 100% client-side in HTML5/CSS/JS, you can host the folder directly on **GitHub Pages** (an empty `.nojekyll` file is already included so static files are served directly).
 - Reference images and `.blk` files stay strictly on the visitor's computer and are never uploaded anywhere.
-- When accessed over `http://` or `https://`, `index.html` automatically appends a cache-busting query timestamp (`?v=<timestamp>`) to `styles.css`, `presets.js`, `blk-parser.js`, and `app.js` so visitors always receive the latest version on a normal refresh. *(Note: run `sync-sights.ps1` before pushing if you add new files inside `sights/`).*
+- When accessed over `http://` or `https://`, `index.html` automatically appends a cache-busting query timestamp (`?v=<timestamp>`) to `styles.css`, `presets.js`, `blk-parser.js`, `color-dots-engine.js`, and `app.js` so visitors always receive the latest version on a normal refresh. *(Note: run `sync-sights.ps1` before pushing if you add new files inside `sights/`).*
 
 ---
 
@@ -57,10 +57,12 @@ Because the editor runs 100% client-side in HTML5/CSS/JS, you can host the folde
 
 | File / Folder | Purpose |
 | :--- | :--- |
-| **`index.html`** | Studio layout (top bar, viewport stage bar, left toolbar, center canvas with floating HUD & telemetry overlay, right inspector panels, Raw `.blk` & Quick Guide modals) and web cache-busting loader. |
+| **`index.html`** | Studio layout (top bar, viewport stage bar, left toolbar with bottom Perf toggle, center canvas with top-left Active Tool Options widget, bottom-left telemetry overlay & floating HUD, right inspector panels, Raw `.blk` & Quick Guide modals) and web cache-busting loader. |
 | **`styles.css`** | Dark optical-instrument stylesheet (`Geist` & `Geist Mono`, CSS token architecture, tabular numeric styling, and responsive narrow-viewport layout). |
-| **`app.js`** | Multi-tier GPU-composited Canvas 2D engine (overscanned vector cache + persistent selection layer + flattened scene cache), TypedArray geometry cache, spatial hash grid for snapping/hit-testing/erasing, toggleable **`Perf`** telemetry overlay, 12 drawing/CAD tools, Sight Optimizer, Multi-Mode Image Auto-Tracer, undo/redo history, PNG exporter, and folder linking. |
-| **`blk-parser.js`** | Fast zero-overhead War Thunder `.blk` parser, static sight/HUD geometry synthesizer, and dual-format serializer (classic custom sights and `tank_sight_presets` HUD files). |
+| **`app.js`** | Multi-tier GPU-composited Canvas 2D engine (overscanned vector cache + persistent selection layer + flattened scene cache), TypedArray geometry cache, spatial hash grid for snapping/hit-testing/erasing, toggleable **`Perf`** telemetry overlay, 13 drawing/CAD tools (including Region Shade & Fill and Precision Slice Eraser), Sight Optimizer, Multi-Mode Image Auto-Tracer & Color Dot Mosaic controller, undo/redo history, compact `localStorage` autosave recovery, 4K PNG exporter, `.zip` `UserSights/` packager, and folder linking. |
+| **`color-dots-engine.js`** | Clean-room 3-phase residual-error circle-packing optimizer (`undercoat` variance quadtree, `refine` error-tournament tile search + coordinate pattern search, and `silhouette` alpha sealing) plus calibrated `WT_TEXT_METRICS` for War Thunder `symbols_skyquake.ttf` glyphs (`┒`, `┪`, `┃`). |
+| **`color-dots-worker.js`** | Background Web Worker wrapper for `color-dots-engine.js` over HTTP(S) (automatically falls back to frame-chunked main-thread execution on `file://`). |
+| **`blk-parser.js`** | Fast zero-overhead War Thunder `.blk` parser, static sight/HUD geometry synthesizer, per-text `color:c` / `highlight:b=no` support, and dual-format serializer (classic custom sights and `tank_sight_presets` HUD files). |
 | **`presets.js`** | Pre-bundled JavaScript catalog containing all `.blk` sights discovered in `sights/` plus the built-in `Default Sight`. |
 | **`sights/`** | Live library folder containing example `.blk` sights (vector art sights and preset examples). Any `.blk` file placed here is automatically discovered. |
 | **`sync-sights.ps1`** | PowerShell script that scans `sights/` recursively, bundles sights into `presets.js`, and watches for file changes when `-Watch` is passed. |
@@ -87,11 +89,13 @@ Because the editor runs 100% client-side in HTML5/CSS/JS, you can host the folde
 - **`Overlay .blk`**: Opens a `.blk` or `.txt` file and imports its shapes into the **Base Layer** on top of your current work (appending or replacing the Base Layer depending on the `Overlay:` selector in Panel 5) while keeping your Drawn Art intact.
 - **`Ref Image`**: Loads a reference image (`PNG`, `JPG`, `WebP`, `SVG`, etc.) onto the canvas behind your reticle shapes for manual tracing or automatic vectorization.
   - **Drag & Drop Anywhere**: Drag and drop a `.blk` file or an image directly onto the browser window. Dropping a single `.blk` opens it; dropping multiple `.blk` files adds all of them into the `sights/` dropdown and opens the first one; dropping an image loads it as the reference image.
-- **`PNG`**: Renders the current canvas (in whichever preview mode and zoom level is currently active) and downloads a `<sight_name>_preview.png` screenshot.
+- **`PNG`**: Renders the current canvas (in whichever preview mode and zoom level is currently active) and downloads `<sight_name>_preview.png`. Hold **`Shift+Click` on `PNG`** to render an exact offscreen **4K (`3840x2160`) 16:9** screenshot cleanly framed on the sight viewport.
+- **Non-Blocking Autosave Recovery Banner**: Automatically snapshots edits to `localStorage` in a compact format and displays a top **Restore / Dismiss** recovery banner if an unsaved session is present on reload.
 - **`Raw .blk`**: Opens the **Raw War Thunder `.blk` Source** modal displaying the live serialized `.blk` text, line count, and KB size:
+  - **Target Switcher**: Switch between **`Reticle (_reticle.blk, all_tanks / <tank>)`** and **`HUD Preset (_preset.blk, tank_sight_presets)`**.
   - **Editable Textarea**: Inspect or manually edit raw `.blk` code directly.
   - **`Copy to Clipboard`**: Copies the serialized `.blk` text to your clipboard.
-  - **`Download .blk`**: Downloads the exact text currently in the textarea as `<sight_name>.blk` (with spaces replaced by `_`).
+  - **`Download This .blk`** / **`Download Both (_reticle + _preset)`**: Downloads the active textarea as `<sight_name>.blk` (with spaces replaced by `_`) or exports both companion files at once.
   - **`Apply Changes to Canvas`**: Re-parses your edited raw `.blk` text and updates the canvas immediately.
 - **`Guide`**: Opens an in-app quick-reference help modal summarizing key workflows and War Thunder setup.
 - **`Save .blk`**: Primary save action (`Ctrl+S`). Automatically adapts based on document contents:
@@ -103,25 +107,27 @@ Because the editor runs 100% client-side in HTML5/CSS/JS, you can host the folde
 ### Viewport Stage Bar
 Positioned directly above the canvas stage for rapid optic inspection without leaving the viewport:
 - **Undo / Redo (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`)**: Steps backward or forward through history (up to **50 states**, automatically scaled to **25** above 5,000 primitives and **15** above 15,000 primitives to keep large files responsive).
-- **`Range Preview`**: Opens the floating **Rangefinder & Circular Dial Simulator** bar at the bottom of the canvas so you can scrub (`0–4000 m`), auto-play, choose shell velocities, simulate optic zoom (`0.50x–3.50x`), trigger **`RF / Reload`** (live laser rangefinding progress bar + gun reload countdown), and watch circular rangefinders (`radial:b=yes`, `ballistics`, `moveRadial:b=yes`) and range ladders animate live.
+- **`Range Preview`**: Opens the floating **Rangefinder & Circular Dial Simulator** bar at the bottom of the canvas so you can scrub (`0–3200 m`, configurable **`Max`** up to `10,000 m`), auto-play, choose shell velocities, simulate optic zoom (`0.50x–3.50x`), trigger **`RF / Reload`** (live laser rangefinding progress bar + gun reload countdown), and watch circular rangefinders (`radial:b=yes`, `ballistics`, `moveRadial:b=yes`) and range ladders animate live.
 - **6 Optic Preview Modes (`Day` / `Illum` / `Thermal` / `NVG` / `CAD` / `Motion`)**:
   - **`Day`**: Daytime olive optic field using `Day Color` (`crosshairColor`), with live swatch preview.
   - **`Illum`**: Night/dark optic view with backlit glow using `Light Color` (`crosshairLightColor`), with live swatch preview.
   - **`Thermal`**: Thermal gunner sight preview honoring `Thermal Color` (`crosshairThermalColor`) and each HUD widget's `thermalColor` / `thermalTextColor`.
   - **`NVG`**: Night-vision optic preview honoring `NVG Color` (`crosshairNvColor`) and each HUD widget's `nvColor` / `nightVisionTextColor`.
   - **`CAD`**: High-contrast dark slate blueprint view for crisp precision editing.
-  - **`Motion`**: Color-codes elements by range-adjustment behavior—**Static** (`#e2e8f0`), **Vertical `move:b`** (`#38bdf8`), and **Radial `moveRadial:b` / `radial:b`** (`#f59e0b`).
+  - **`Motion`**: Color-codes elements by range-adjustment behavior: **Static** (`#e2e8f0`), **Vertical `move:b`** (`#38bdf8`), and **Radial `moveRadial:b` / `radial:b`** (`#f59e0b`).
 - **Live Legends**: Inline **Motion Legend** (`Static / Vertical / Radial` counts) and **Layer Legend** (`Base / Drawn` counts when **Color Layers** is active).
 
-### Center Canvas Viewport, Bottom HUD & Performance Telemetry
+### Center Canvas Viewport, Floating Widgets & Performance Telemetry
 - **16:9 In-Game Screen Frame**: The canvas draws the exact **16:9 in-game screen boundaries** (`Y` from `-0.5` to `+0.5`, `X` from `-0.8889` to `+0.8889`). When **`Sight Mask`** is enabled, the 16:9 frame uses a radial optic gradient and `2px` border; when disabled, the background fills the viewport with a subtle `1.5px` 16:9 guide frame.
-- **Top-Left Context Hint Pill**: Dynamically displays contextual tips, mouse actions, and modifier keys for whichever tool is active.
+- **Top-Left Active Tool Options Widget**: Floating, collapsible panel positioned beside the left toolbar in the top-left corner of the viewport, dynamically showing options for the currently selected tool (and automatically hiding for tools with no extra options such as `Line`, `Polyline`, `Polygon`, `Text`, or `Pan`).
+- **Top-Right Context Hint Pill**: Dynamically displays contextual tips, mouse actions, and modifier keys for whichever tool is active.
 - **Bottom Viewport HUD**:
   - **`X` / `Y` Readout**: Live War Thunder canvas coordinates of your cursor (snapped coordinates when snapping is active).
+  - **View Tilt (`↺` / `0°` / `↻`, or `[` / `]` / `Alt+0`)**: Tilts the viewport camera visually in 15° steps without modifying underlying `.blk` coordinates.
   - **`-` / `Zoom %` / `+` / `Fit` / `Origin`**: Zoom around the viewport center (mouse wheel zooms toward the cursor), auto-frame all geometry with **`Fit`**, or reset to `(0, 0)` with **`Origin`**.
   - **`L | Q | C | T` Counter**: Live count of Lines, Quads, Circles, and Texts in the document.
-  - **`Perf` Toggle Button**: Toggles the top-right **Performance Telemetry** overlay on or off (consumes zero idle CPU/timer overhead when turned off).
-- **Performance Telemetry Overlay** *(top-right when `Perf` is active)*:
+- **Performance Telemetry Overlay** *(bottom-left corner of viewport beside the toolbar Perf button when active)*:
+  - Toggled by the **Performance Telemetry** button pinned at the bottom of the left toolbar (consumes zero idle CPU/timer overhead when turned off).
   - **FPS & Render Path**: Rolling `requestAnimationFrame` FPS (color-coded green / amber / red) alongside the active compositor path (`Direct GPU` during pan/zoom/transform drags, `Scene Rebuild`, or `Scene Blit`).
   - **Frame**: Last `render()` execution time and peak frame spike (`ms`).
   - **Vec Cache & Sel Layer**: Cache `HIT` vs `BAKE <ms>` status, bake counters, and full-document (`full`) vs tiled (`tile`) coverage for the split background and selected-shape GPU layers.
@@ -129,37 +135,39 @@ Positioned directly above the canvas stage for rapid optic inspection without le
 
 ---
 
-## 4. Left Toolbar: All 12 Tools & Quick Selection Actions
+## 4. Left Toolbar: All 13 Tools & Quick Selection Actions
 
 ### Drawing & Editing Tools
 
 | Key | Tool | Detailed Behavior & Modifiers |
 | :---: | :--- | :--- |
-| **`V`** | **Select / CAD Edit** | Click a shape to select it (`Shift+Click` toggles items in multi-selection). Drag empty canvas to draw a marquee box (`Shift+Drag` adds to selection). Drag inside selected shapes to move them. Drag amber **bounding-box corner handles** to scale (`Shift` locks uniform aspect ratio). Drag the top **rotation handle** to rotate (`Shift` snaps to 15-degree increments). Drag cyan **vertex handles** on single selected lines/quads to reposition individual endpoints/corners. **Double-click any line** to select its entire connected polyline chain. **Double-click any text** to edit it. |
+| **`V`** | **Select / CAD Edit** | Click a shape to select it (`Shift+Click` toggles items in multi-selection). Drag empty canvas with **Box Marquee** or **Freehand Lasso** selection shape (`Shift+Drag` adds to selection), and filter selectable primitive types (`All Shapes`, `Lines`, `Quads`, `Circles`, `Texts / Dots`). Drag inside selected shapes to move them, drag amber **bounding-box corner handles** to scale (`Shift` locks uniform aspect ratio), drag the top **rotation handle** to rotate (`Shift` snaps to 15-degree increments), or drag cyan **vertex handles** on single selected lines/quads. **Double-click any line** to select its connected polyline chain; **double-click any text** to edit it. |
 | **`L`** | **Line Segment** | Creates individual `drawLines` segments. Supports both **click-and-drag** (`>= 5px`) and **click-then-click** (short click sets start point, second click sets end point; press `Esc` to cancel). Hold **`Shift`** to snap angles to 15-degree increments. |
 | **`P`** | **Polyline Chain** | Click to place a continuous chain of connected `drawLines` segments. Hold **`Shift`** to snap the next segment to 15-degree increments. **Double-click** or press **`Enter`** to finish (`Backspace` or **Right-Click** undoes the last point; `Esc` cancels). |
 | **`S`** | **Smooth Curve / Spline** | Click control points to generate a smooth Catmull-Rom spline. Output can be smooth connected `drawLines` or a thick `drawQuads` ribbon (configured under **Active Tool Options**). Hold **`Shift`** for 15-degree segment angle snap; click the orange start dot (3+ points), **Double-click**, or press **`Enter`** to finish. |
-| **`B`** | **Freehand Brush / Pen** | Click and drag freely to sketch. Automatically simplifies raw pointer jitter using Ramer-Douglas-Peucker simplification and outputs **Optimized Lines (`drawLines`)**, **Thick Ribbon (`drawQuads`)**, or **Filled Closed Shape (`drawQuads`)**. |
+| **`B`** | **Freehand Brush / Pen** | Click and drag freely to sketch. Automatically simplifies raw pointer jitter using Ramer-Douglas-Peucker simplification and outputs **Optimized Lines (`drawLines`)**, **Thick Ribbon (`drawQuads`)**, or **Filled Closed Shape (`drawQuads`)** with optional **Round Caps**. |
 | **`Q`** | **Filled Quad / Polygon** | Click 3 or more vertices (convex or concave) and either **click the orange start dot**, **double-click**, or press **`Enter`** to automatically ear-clip triangulate the polygon into valid War Thunder `drawQuads`. |
+| **`F`** | **Region Shade & Fill** | Click an enclosed viewport region (**Auto-Flood Region** with adjustable **Gap Bridge** perimeter closing) or trace a **Custom Polygon** to fill with **Parallel Shading (`drawLines`)**, **Cross-Grid (`drawLines`)**, **Solid Strips (`drawQuads`)**, or **Solid Fill (`drawQuads`)**, plus a **Sample Ref Tone → Spacing** eyedropper. |
 | **`R`** | **Rectangle / Square** | Click and drag from one corner to the opposite corner. Hold **`Shift`** to constrain to a perfect square. Respects **Output Type** (`Outline (drawLines)` or `Filled (drawQuads)`). |
 | **`C`** | **Circle / Arc** | Click center and drag outward to set radius. Respects **Output Type**: `Outline (drawLines)` (polygon arc), `Filled (drawQuads)` (filled fan/ring quads), or `Native WT Circle (drawCircles)` (single native WT circle/arc primitive). Supports custom **Circle Segs** and **Arc Angles**. |
-| **`G`** | **Tactical Shape Stamp** | Click center and drag radius to stamp **Aiming Chevron (`^`)**, **Star**, **Regular Polygon (N-Gon)**, or **Tactical Cross (`+`)**. Hold **`Shift`** while dragging to rotate interactively. Outputs `drawLines` or filled `drawQuads` depending on **Output Type**. |
-| **`T`** | **Text Label** | Click anywhere on the canvas to open the **War Thunder Text Element** popover (`Text`, `Size`, `Align`: `Center (0)`, `Left (1)`, `Right (-1)`). Press **`Enter`** or click **Place Text** to insert into `drawTexts`. |
-| **`E`** | **Eraser** | High-speed swept-path capsule eraser powered by the spatial index. Click or drag quickly across any unlocked `line`, `quad`, `circle`, or `text` inside the cursor circle to erase cleanly without lag. Adjust brush diameter via **Eraser Size**. |
+| **`G`** | **Tactical Shape Stamp** | Click center and drag radius to stamp **Aiming Chevron (`^`)**, **Star**, **4-Point Sparkle**, **Regular Polygon (N-Gon)**, **Tactical Cross (`+`)**, **Heart**, or **Checkmark**. Hold **`Shift`** while dragging to rotate interactively. Outputs `drawLines` or filled `drawQuads` depending on **Output Type**. |
+| **`T`** | **Text / Sight Glyph / Font Vector** | Click anywhere on the canvas to open the **War Thunder Text Element** popover with mode switching (**WT Native Text**, **Vectorized Lines (`drawLines`)**, or **Vectorized Quads (`drawQuads`)**), one-click sight glyph insertion (**`┒`** solid circle, **`┪`** thick bar, **`┃`** vertical bar), font/bold selection for vectorized glyphs, **Size** (`0.01–20`), **Align**, and custom per-text **RGBA Override (`color:c`)** + **Canvas Eyedropper (`Pick`)**. |
+| **`E`** | **Eraser** | Spatial-indexed capsule eraser supporting **Precision Slice** (analytically cuts intersecting `drawLines` and splits `drawQuads` cleanly around the capsule while deleting touched circles/texts) or **Delete Whole** mode, with a **Target** filter (`All Shapes`, `Lines`, `Quads`, `Circles`, `Texts / Dots`) and adjustable **Brush Radius**. |
 | **`H`** | **Pan Viewport** | Drag to pan around the canvas using the overscanned GPU vector cache. You can also pan temporarily from *any* tool by holding **`Spacebar` + Left-Drag** or **Middle-Mouse Drag**. |
 
-### Left Toolbar Bottom Quick Actions (Require Selection)
+### Left Toolbar Bottom Quick Actions & Telemetry Toggle
 - **`Duplicate` (`Ctrl+D`)**: Clones selected shapes onto the **Drawn** layer shifted by `(+0.015, +0.015)`.
 - **`Flip H`**: Mirrors selected unlocked shapes horizontally around the selection's bounding-box center.
 - **`Flip V`**: Mirrors selected unlocked shapes vertically around the selection's bounding-box center.
 - **`Mirror-Copy Across X=0`**: Creates mirrored clones of the selection across the vertical center axis (`X = 0`).
 - **`Delete` (`Del / Backspace`)**: Deletes all selected unlocked shapes.
+- **`Performance Telemetry` (Bottom Footer Button)**: Pinned at the bottom of the left toolbar; toggles the **Performance Telemetry** widget in the bottom-left corner of the viewport right beside it.
 
 ---
 
 ## 5. Right Inspector: Complete Panel-by-Panel Reference
 
-### Panel 1: Drawing & Tool Options
+### Panel 1: Drawing & Grid Options
 - **Top Toggle Chips**:
   - **`Mirror X`**: Mirrors every newly drawn line, quad, circle, stamp, or text horizontally across `X = 0` (displays a vertical guide line when active).
   - **`Mirror Y`**: Mirrors every newly drawn shape vertically across `Y = 0` (displays a horizontal guide line when active). Combined with `Mirror X`, draws 4-way quadrant symmetry.
@@ -168,49 +176,60 @@ Positioned directly above the canvas stage for rapid optic inspection without le
   - **`Show Grid`**: Displays/hides the background coordinate grid and `X=0` / `Y=0` axes.
   - **`Color Layers`**: Color-codes shapes by layer (`Base Layer` = Cyan `#38bdf8`, `Drawn Layer` = Emerald `#34d399`, `Selected` = Amber `#f59e0b`) regardless of preview mode so you can easily tell layers apart while editing.
   - **`Color Motion`**: Color-codes shapes by motion type (**Static** vs **Vertical `move:b`** vs **Radial `moveRadial:b`**) in any preview mode and displays the live motion legend.
+  - **`Contrast Halo`**: Draws a subtle contrasting dark/light halo behind vector lines, quads, circles, and text so fine details stay crisp against bright optics or reference images.
 - **`Grid Step`**: Coordinate spacing of major grid lines (`0.001` to `10`, default `0.025`; automatically doubles visually when zoomed out so grid lines stay uncluttered).
 - **`Ticks`**: Toggles preview rendering of War Thunder's dynamic `crosshair_distances` tick marks and labels on canvas.
 - **`Draw: move:b / mils / radial`**: Sets default CDK flags attached to drawn shapes: **`move:b`** (vertical ballistic drop tracking; mutually exclusive with `radial`), **`mils`** (`thousandth:b=true`), and **`radial`** (`moveRadial:b=yes`; mutually exclusive with `move:b`).
-- **Active Tool Options Box** *(shows controls relevant to the active tool)*:
+- **Active Tool Options Widget** *(floating in the top-left corner of the viewport beside the toolbar; shows controls relevant to the active tool)*:
+  - **Select (`V`)**:
+    - **`Selection Shape`**: Switch empty-canvas drag selection between **`Box Marquee`** and **`Freehand Lasso`**.
+    - **`Filter`**: Restricts click, box marquee/lasso, and `Ctrl+A` selection to **`All Shapes`**, **`Lines Only`**, **`Quads Only`**, **`Circles Only`**, or **`Texts / Dots Only`**.
   - **Freehand (`B`)**:
     - **`Brush Output`**: `Optimized Lines (drawLines)`, `Thick Ribbon (drawQuads)`, or `Filled Closed Shape (drawQuads)`.
     - **`Smoothing`**: Ramer-Douglas-Peucker simplification tolerance (`0.0001` to `0.01`, default `0.0012`).
     - **`Stabilizer`**: Lazy-mouse stroke stabilization (`0%` to `90%`, default `35%`) with a live tension guide to smooth hand jitter while drawing.
     - **`Thickness`** *(when `Thick Ribbon` is selected)*: World width of generated miter-joined quad strips (`0.001` to `0.03`, default `0.0040`).
     - **`Taper Ends`** *(when `Thick Ribbon` is selected)*: Smoothly tapers ribbon thickness at stroke start and end using arc-length weighting.
+    - **`Round Caps`** *(when `Thick Ribbon` is selected)*: Caps both ends of quad ribbons with smooth semicircular tips.
   - **Polyline (`P`) / Spline (`S`) / Polygon (`Q`)**:
     - Click consecutive points (`Shift` snaps 15° angles on Polyline/Spline); press **`Backspace`** or **Right-Click** to undo the last placed point.
     - Click the **orange starting point** on **`Spline (S)`** or **`Polygon (Q)`** (with 3+ points) to snap shut into a seamless closed Catmull-Rom loop or filled polygon (`drawQuads`).
     - **Spline (`S`) Options**:
       - **`Curve Output`**: `Smooth Lines (drawLines)` or `Thick Ribbon (drawQuads)` (shows `Thickness` slider).
       - **`Smoothness`**: Number of subdivided segments per control-point span (`4` to `32`, default `12`).
+  - **Region Shade & Fill (`F`)**:
+    - **`Input`**: **`Auto-Flood Region`** flood-fills the viewport wall mask inside existing shapes; **`Custom Polygon`** lets you trace an arbitrary region boundary.
+    - **`Output`**: **`Parallel Shading (drawLines)`**, **`Cross-Grid (drawLines)`**, **`Solid Strips (drawQuads)`**, or **`Solid Fill (drawQuads)`**.
+    - **`Angle`**, **`Spacing`**, **`Band Width`**, **`Gap Bridge`** (`1–6px`), and **`Sample Ref Tone → Spacing`** eyedropper.
   - **Rect (`R`) / Circle (`C`) / Shape (`G`)**:
     - **`Output Type`**: `Outline (drawLines)`, `Filled (drawQuads)`, or `Native WT Circle (drawCircles)` (enabled when Circle tool is active).
     - **`Circle Segs`** *(Circle outline/filled)*: Polygon segment count around a full 360-degree circle (`6` to `128`, default `36`).
     - **`Arc Angles`** *(Circle tool)*: Start and End angle in degrees (`0` to `360`).
   - **Tactical Stamp (`G`)**:
-    - **`Stamp Shape`**: `Aiming Chevron (^)`, `Star`, `Regular Polygon (N-Gon)`, or `Tactical Cross (+)`.
+    - **`Stamp Shape`**: `Aiming Chevron (^)`, `Star`, `4-Point Sparkle`, `Regular Polygon (N-Gon)`, `Tactical Cross (+)`, `Heart`, or `Checkmark`.
     - **`Points / Sides`**: Number of star points or polygon sides (`3` to `24`, default `5`).
     - **`Inner Ratio`**: Inner-to-outer radius ratio for Stars, Chevrons, and Cross arm thickness (`0.15` to `0.85`, default `0.45`).
   - **Eraser (`E`)**:
-    - **`Eraser Size`**: Screen-space cursor radius in pixels (`4px` to `60px`, default `16px`).
+    - **`Mode`**: **`Precision Slice`** (analytically cuts lines & splits quads around the eraser path) or **`Delete Whole`**.
+    - **`Target`**: Filter which primitive types can be erased (`All Shapes`, `Lines`, `Quads`, `Circles`, `Texts / Dots`).
+    - **`Brush Radius`**: Screen-space cursor radius in pixels (`4px` to `60px`, default `16px`).
 
 ---
 
 ### Panel 2: Circular Rangefinder (Radial)
 Create and edit historical TZF-style or modern circular rotating rangefinder sights:
 - **`Preview Circular Rangefinder`**: Opens and starts the **Range Preview** simulation bar so you can watch the circular dial rotate live.
-- **Quick Radial Sight Builder (`+ Build`)**: Generates ready-to-use **`TZF 12a Panther (Dot Ring)`**, **`TZF 9b Tiger (Dual Arc)`**, or **`Modern Radial Tick Dial (All Tanks)`** sights with `ballistics { bullet { ... } }` or top-level `radial:b=yes` settings.
-- **Scale Target (`Main Scale` or `Bullet #1..N`) + `+ Bullet` / `Remove`**: Switch between the top-level `crosshair_distances` ring and per-shell `ballistics { bullet { ... } }` rings.
-- **Radial Options**: Toggle **`Circular (radial:b)`**, **`Dots (circleMode)`**, **`Clockwise (upward)`**, and **`Gun Corr.` (`applyCorrectionToGun`)**, and configure **`bulletType`**, **`Velocity (m/s)`**, **`Ring Radius`** (in `mils` or screen units), **`Angle° / Stretch`**, **`Center X / Y` (`distancePos`)**, and **`Label Offset` (`textPos`)**.
+- **Quick Radial Sight Builder (`Build`)**: Generates ready-to-use **`TZF 12a Panther (Dot Ring)`**, **`TZF 9b Tiger (Dual Arc)`**, or **`Modern Radial Tick Dial (All Tanks)`** sights with `ballistics { bullet { ... } }` or top-level `radial:b=yes` settings.
+- **Scale Target (`Main Scale` or `Bullet #1..N`) + `Add Bullet` / `Remove`**: Switch between the top-level `crosshair_distances` ring and per-shell `ballistics { bullet { ... } }` rings.
+- **Radial Options**: Toggle **`Circular (radial:b)`**, **`Dots (circleMode)`**, **`Clockwise (upward)`**, and **`Gun Corr.` (`applyCorrectionToGun`)**, and configure **`bulletType`**, **`Velocity (m/s)`**, **`Ring Radius`** (in `mils` or screen units), **`Angle / Stretch`**, **`Center X / Y` (`distancePos`)**, and **`Label Offset` (`textPos`)**.
 - **Range Marks Generator**: Set **`Step`**, **`Max`**, and **`Labels`** interval and click **`Generate Distance Marks`** to populate `crosshair_distances`.
-- **`+ Index Pointer`** & **`Bake → Editable Shapes`**: Drop a fixed 12 o'clock aiming triangle pointer or bake any native radial scale into individual editable `moveRadial:b=yes` vector primitives.
+- **`Add Index Pointer`** & **`Bake to Editable Shapes`**: Drop a fixed 12 o'clock aiming triangle pointer or bake any native radial scale into individual editable `moveRadial:b=yes` vector primitives.
 
 ---
 
 ### Panel 3: Tank Sight Preset (HUD)
 Full visual editor for War Thunder `UserSights/tank_sight_presets/*.blk` HUD preset files, built around War Thunder's two-file / two-folder architecture:
-- **Two-File Export Mode (`Both Files (<name>_reticle.blk + <name>_preset.blk)`, `Reticle Only`, or `HUD Preset Only`)**: War Thunder ignores HUD blocks placed inside `UserSights/all_tanks/` (or `<tank-ID>/`) and ignores `drawLines` placed inside `UserSights/tank_sight_presets/`. Choose whether **`Save .blk`** exports both clean files at once (`<filename>_reticle.blk` + `<filename>_preset.blk` automatically linked via `crosshair:t="<filename>_reticle"`), or use **`Save Both`**, **`_reticle.blk`**, and **`_preset.blk`**. The **`Raw .blk`** inspector also includes a target switcher (`Reticle (_reticle.blk)` vs `HUD Preset (_preset.blk)`) and **`Download Both`**.
+- **Two-File Export Mode (`Both Files (<name>_reticle.blk + <name>_preset.blk)`, `Reticle Only`, or `HUD Preset Only`)**: War Thunder ignores HUD blocks placed inside `UserSights/all_tanks/` (or `<tank-ID>/`) and ignores `drawLines` placed inside `UserSights/tank_sight_presets/`. Choose whether **`Save .blk`** exports both clean files at once (`<filename>_reticle.blk` + `<filename>_preset.blk` automatically linked via `crosshair:t="<filename>_reticle"`), or use **`Save Both`**, **`_reticle.blk`**, **`_preset.blk`**, or **`Bundle .zip`** to package ready-to-extract `UserSights/all_tanks/` and `UserSights/tank_sight_presets/` folders directly. The **`Raw .blk`** inspector also includes a target switcher (`Reticle (_reticle.blk)` vs `HUD Preset (_preset.blk)`) and **`Download Both`**.
 - **Quick HUD Preset Templates (`Apply`)**: One-click templates for **`Pro Competitive HUD (All 5 Widgets)`** (Day/Thermal green, Illum/NVG red-orange, blue `gunReady`, aligned RF/Ready row, `reticle` overrides enabled) and **`Minimal Custom HUD (Default)`**.
 - **Linked Reticle (`crosshair:t`) & Backdrop**:
   - Edit `crosshair:t="..."` (with autocomplete suggestions from classic sights in `sights/`) or click **`Load Backdrop .blk`** to preview any custom `.blk` reticle directly behind the HUD widgets with live **Range Preview** and **`reticle` overrides**.
@@ -222,7 +241,7 @@ Full visual editor for War Thunder `UserSights/tank_sight_presets/*.blk` HUD pre
   - Toggle **`Block`** (include/exclude block on export) and **`Visible`** (`visible:b`) per widget.
   - Edit 1920x1080 **`HUD X / Y`** coordinates with **`X=960`**, **`Y=540`**, **`Mirror X`**, and **`Align RF/Ready`** quick alignment buttons, plus **`textSize:i`** and **`font:t`**.
   - Widget-specific properties: **`rangefinder`** progress bar (`progressColor:c`, `progressBackgroundColor:c`), **`gunReady`** (`gunReadyMarkVisible:b`, `gunReadyReloadCountdownVisible:b`), and **`bulletType`** (`isShortName:b`).
-  - **4-Mode Per-Widget Palette (`Day` / `Illum` / `NVG` / `Thermal`)**: Customize foreground (`textColor` / `color`) and background (`bgColor`) RGBA colors independently for every optic mode, with **`Day → All Modes`**, **`Apply → All`**, and **`Match Reticle`** utilities.
+  - **4-Mode Per-Widget Palette (`Day` / `Illum` / `NVG` / `Thermal`)**: Customize foreground (`textColor` / `color`) and background (`bgColor`) RGBA colors independently for every optic mode, with **`Day to Modes`**, **`Apply to All`**, and **`Match Reticle`** utilities.
 
 ---
 
@@ -240,25 +259,28 @@ Full visual editor for War Thunder `UserSights/tank_sight_presets/*.blk` HUD pre
   - **`Reset Pos`**: Resets position to `(0, 0)`, rotation to `0°`, and size to `0.45`.
   - **`Fit Sight`**: Resets position/rotation and scales the image to `0.90` world height (filling most of the `16:9` viewport height).
   - **`Import .svg`**: Parses `.svg` vector files directly through browser geometry primitives (`getTotalLength` / `getCTM` + subpath splitting, `<use>` instance expansion, `<switch>` deduplication, and automatic vectorization of `<text>`, `<tspan>`, and HTML `<foreignObject>` labels such as draw.io / Mermaid diagrams). If a complex SVG or Auto-Draw trace exceeds War Thunder's `8,000` primitive limit or contains non-vector elements, an **Import Advisory Modal** explains what was detected and asks whether you want to **Auto-Simplify to Fit**, **Chop to 8,000 Limit**, **Continue & Import All**, or **Cancel**.
-- **Auto-Draw Vectorizer Box** *(displays detected `Lines / Quads` badge on the right)*:
+  - **Paired Tone / Shade Image *(Optional)***: Upload a separate color/shaded image alongside a clean monochrome outline image so Manga Tone hatching can use one source for shading and the other for ink outlines, with **Swap** and **Offset / Scale** fine-tuning.
+- **Auto-Draw Vectorizer Box** *(displays detected `Dots / Lines / Quads` badge and live `0 / 8,000` sight budget meter)*:
   - **`Mode`**:
-    - **`Smart Line Art (Pure Centerline)`** *(Default)*: Topology-aware centerline vectorizer built for line art, emblems, and anime/mascot art. Uses a chroma-aware luminance blend, a Background-Only 2D Integral Image (`>= Otsu threshold`), 1px-padded Zhang-Suen thinning, junction spur pruning, **Junction Super-Node clustering**, tangent-aligned X-crossing/T-crossbar branch merging, multi-pixel chord corner detection with non-shrinking Taubin smoothing, and sub-pixel darkness-ridge centering.
+    - **`Color Dot Mosaic (Full-Color Image)`** *(Default)*: Converts full-color photos, emblems, and transparent PNG cutouts directly into War Thunder `drawTexts` items using calibrated `"┒"` circle glyphs with per-element `color:c=R, G, B, A;` and `highlight:b=no;`. Defaults to **`Ultra (640px)`** (`Sampling Grid`: `Draft 320px` / `Standard 480px` / `Ultra 640px`), **`4000 dots`** (`Dot Budget`: `100–8,000`), **`1.5x Contour Weight`** (`0.1x–3.0x`), **`Keep Inside Frame`**, and **`Mask Transparency`**. Automatically runs **`Build Mosaic`** / **`Rebuild Mosaic`** when an image is loaded, cropped, or settings change, lets you scrub **`Dot Budget`** downward instantaneously on cached results, and seamlessly awaits any in-progress build if you click **`Auto-Draw to Reticle`**.
+    - **`Smart Line Art (Pure Centerline)`**: Topology-aware centerline vectorizer built for line art, emblems, and anime/mascot art. Uses a chroma-aware luminance blend, a Background-Only 2D Integral Image (`>= Otsu threshold`), 1px-padded Zhang-Suen thinning, junction spur pruning, **Junction Super-Node clustering**, tangent-aligned X-crossing/T-crossbar branch merging, multi-pixel chord corner detection with non-shrinking Taubin smoothing, and sub-pixel darkness-ridge centering.
     - **`Line Art + Solid Fills (Smart Hybrid)`**: Uses an exact 2D Felzenszwalb-Huttenlocher Euclidean Distance Transform (EDT) circular morphological opening to separate thick filled areas (eyes, shadows, silhouettes) from strokes/crossings, extracting hole-preserved solid polygons (`drawQuads`) merged into minimal convex quads alongside clean centerline strokes (`drawLines`).
     - **`Crisp Contours (Sub-Pixel Outlines)`**: Uses sub-pixel linear-interpolated Marching Squares with hole nesting, Taubin smoothing, and optional Solid Fill / Outline export.
     - **`Illustration / Photo Edges (Canny)`**: Applies Sobel gradient magnitude, non-maximum suppression, dual-threshold hysteresis, spur pruning, and topology graph chaining for photos or shaded illustrations.
+    - **`Manga Tone & Hatching (Shading + Ink)`**: Quantizes image brightness into 3–5 tonal bands (with **`Outline Pass`**, **`Gradient Flatten`**, **`Brightness Curve`**, **`Highlight / Midtone / Dark Mid / Solid Dark Cut`**, **`Hatch Angle`**, light/mid/dense spacing sliders, **`Cross-Hatch Dense`**, **`Clip Near Outlines`**, **`Outline Gap`**, **`Solid Dark Fill`**, and **`Solid Strip Size`**) paired with optional ink outlines.
   - **`Sensitivity`** (`5%` to `99%`, default `72%`): Higher values capture lighter pencil lines, subtle shading, and colored details; lower values keep only bold high-contrast strokes.
   - **`Contrast Boost`** (`1.0x` to `4.0x`, default `1.6x`): Stretches tonal separation around the image mean before thresholding.
-  - **`Resolution`** (`256px` to `1280px`, default `640px`): Longest-edge sampling grid resolution (automatically applied at full scale inside the cropped region when **Crop Trace Area** is active).
-  - **`Curve Smoothing`** (`0.20px` to `3.50px`, default `0.65px`): Corner-preserving piecewise Ramer-Douglas-Peucker tolerance.
+  - **`Detail Scale` & `Resolution`** (`Custom Slider` `256px–2560px` default `960px`, `Native Image (1×)`, or `2× Supersample`): Longest-edge sampling grid resolution for monochrome vectorization modes (applied inside the cropped region when **Crop Trace Area** is active).
+  - **`Smoothing`** (`0.20px` to `3.50px`, default `0.65px`): Corner-preserving piecewise Ramer-Douglas-Peucker tolerance.
   - **`De-Speckle`** (`1px` to `16px`, default `3px`): Minimum pixel chain length required before a traced path is kept.
   - **`Spur Trim`** (`0px` to `12px`, default `3px`): Prunes short whisker/twig spurs at line junctions without removing legitimate lines.
   - **`Solid Size` & `Solid Areas`** *(shown in Smart Hybrid / Crisp Contours modes)*: Adjusts the minimum half-thickness radius (`2.0px–16.0px`, default `3.5px`) used to separate thick solid fills, and switches between **`Solid Fill (Merged Quads)`** (with hole bridging) or **`Crisp Outlines Only`**.
   - **`Stroke Type`**: Exports traced paths as **`Standard Lines (drawLines)`**, **`Uniform Ribbon (drawQuads)`** (miter-joined strips with bevels on hairpin turns), or **`Variable-Width Ink (drawQuads)`** (dynamic stroke thickness sampled per vertex from exact EDT radii).
-  - **`Preview`**: Switches live overlay rendering between **`Cyan Vector Overlay`**, **`High-Contrast Vectors`** (dark halo under cyan vectors), and **`Ink Mask + Vectors`** (live mask overlay).
-  - **`Layer` Dropdown**: Routes traced geometry to **`Drawn Layer`** or **`Base Layer`**.
+  - **`Preview`**: Switches live overlay rendering between **`Cyan Vector Overlay`**, **`High-Contrast Vectors`** (dark halo under cyan vectors), **`Ink Mask + Vectors`**, and **`In-Game Sight (True Reticle)`**.
+  - **`Layer` Dropdown**: Routes traced geometry or mosaic dots to **`Drawn Layer`** or **`Base Layer`**.
   - **`Crop Trace Area` & `Reset Crop`**: Toggles an interactive amber ROI box on canvas so Auto-Draw isolates and upscales a specific region of the reference image.
-  - **`Live Preview`**, **`Replace Last`**, **`Invert B/W`**, and **`Bridge Gaps`** *(closes tiny 1–3.5px hairline breaks between opposing endpoints)*.
-  - **`Auto-Draw Image → Reticle`** & **`Undo`**: Commits the vectorized lines/quads into your sight with one-click Undo.
+  - **`Live Preview`**, **`Replace Last`**, **`Invert B/W`**, **`Bridge Gaps`**, and **`True Line Width`**.
+  - **`Auto-Draw to Reticle`** & **`Undo`**: Commits the built mosaic dots or vectorized lines/quads into your sight with one-click Undo.
 
 ---
 
@@ -272,6 +294,7 @@ The editor manages two layers so you can modify or draw over existing sights saf
   - **`Static Template Selector` + `+ Static Sight`**: Synthesizes **`Static: Auto From File`**, **`Static: Standard Crosshair`**, or **`Static: Ariete + HUD`** vector elements directly into the Base Layer at any time.
   - **Quick Transform (`dX`, `dY`, `Scale` + `Apply`)**: Shifts and scales the entire Base Layer around its center in one click.
   - **`Flip H` / `Flip V` / `Center` / `Clear`**: Flips the Base Layer, centers its bounding box at `(0, 0)`, or clears all Base Layer shapes.
+  - **`Split H-Axis` / `Split V-Axis`**: Generates clean full-viewport split crosshair centerlines leaving an open aiming gap around `(0, 0)`.
 - **Drawn Art Overlay Card** *(Green dot, displays shape count)*:
   - **Visibility** & **Lock** toggles: Toggle visibility or lock state for your custom Drawn Art layer.
   - **`Merge to Base`**: Moves all Drawn shapes into the Base Layer.
@@ -292,20 +315,23 @@ The editor manages two layers so you can modify or draw over existing sights saf
 
 - **Header Badge**: Displays count of selected primitives.
 - **Layer & Origin**:
-  - **`→ Drawn` / `→ Base`**: Moves selected shapes to the Drawn or Base layer.
+  - **`To Drawn` / `To Base`**: Moves selected shapes to the Drawn or Base layer.
   - **`Center (0,0)`**: Centers the selection's bounding box at the sight origin `(0, 0)`.
 - **Symmetry**:
   - **`Mirror Copy X` / `Mirror Copy Y`**: Duplicates the selection mirrored across `X = 0` or `Y = 0`.
+  - **`Transfer X` / `Transfer Y`**: Shifts (reflects without duplicating) selected shapes across `X = 0` or `Y = 0`.
+- **Text RGBA & Draw Order** *(shown when at least one `drawTexts` element is selected)*:
+  - Batch-apply (**`Set RGBA`**) or **`Reset`** per-element RGBA `color:c` across selected texts/dots, and adjust draw order with **`Top` / `Raise` / `Lower` / `Base`** (controls layering of overlapping `"┒"` dots in-game).
 - **CDK Per-Element Flags** *(applies to all selected elements)*:
   - **`move:b`**: Toggles `move:b=true` (moves vertically with range correction; mutually exclusive with `moveRadial:b`).
   - **`thousandth:b`**: Toggles `thousandth:b=true` (uses mils/thousandth coordinate scaling).
   - **`highlight:b`**: Toggles `highlight:b=yes` (boosts illumination glow in-game).
 - **Circular Motion (`moveRadial`)**:
-  - Toggle **`moveRadial:b`** *(mutually exclusive with `move:b`)*, edit **`Pivot X / Y` (`radialCenter`)**, **`Angle°` (`radialAngle`)**, and **`Speed` (`radialMoveSpeed`)**, or click **`Sync by Radius`** (`Rigid Mult × radius`) so multi-radius vector digits rotate rigidly as a single dial.
-  - Multi-selection automatically preserves differing `radialAngle` / `radialMoveSpeed` values (`Mixed` placeholder) unless explicitly overwritten.
+  - Toggle **`moveRadial:b`** *(mutually exclusive with `move:b`)*, edit **`Pivot X / Y` (`radialCenter`)**, **`Angle / Speed`** (`radialAngle` / `radialMoveSpeed`), or click **`Sync Radius`** (`Rigid Mult × radius`) so multi-radius vector digits rotate rigidly as a single dial.
+  - Multi-selection automatically preserves differing `radialAngle` / `radialMoveSpeed` values unless explicitly overwritten.
 - **Exact Numeric Transforms**:
-  - **`Shift dX / dY` + `Go`**: Translates selection by exact coordinates.
-  - **`Scale / Rot°` + `Go`**: Scales and rotates selection around its bounding-box center by exact values.
+  - **`Shift dX/dY` + `Go`**: Translates selection by exact coordinates.
+  - **`Scale / Rot` + `Go`**: Scales and rotates selection around its bounding-box center by exact values.
 - **Radial / Circular Array**:
   - **`Copies`** (`2` to `60`, default `6`) + **Pivot** (`Around (0,0)` or `Selection Center`) + **`Create Radial Array`**: Creates evenly spaced circular copies around the chosen pivot (`360° / Copies`).
 - **Convert & Simplify Selection**:
@@ -313,10 +339,10 @@ The editor manages two layers so you can modify or draw over existing sights saf
   - **`Select Chain`**: Expands a selected line to all connected line segments forming the same stroke or loop (same as double-clicking a line).
   - **`Smooth Curves`**: Applies corner-preserving Taubin curve smoothing to selected connected line chains (removes angular zig-zags while keeping sharp vertices crisp).
   - **`Weld Gaps`**: Snaps nearby loose open endpoints on selected lines cleanly together.
-  - **`Lines → Quads`**: Converts selected connected `drawLines` chains into continuous miter-joined filled `drawQuads` strips (with automatic beveling at sharp corners) using the active brush thickness.
-  - **`Quads → Lines`**: Extracts the 4 outer edges of selected `drawQuads` into wireframe `drawLines`.
+  - **`Lines to Quads`**: Converts selected connected `drawLines` chains into continuous miter-joined filled `drawQuads` strips (with automatic beveling at sharp corners) using the active brush thickness.
+  - **`Quads to Lines`**: Extracts the 4 outer edges of selected `drawQuads` into wireframe `drawLines`.
 - **Single-Element Numeric Inspector** *(shown when exactly 1 shape is selected)*:
-  - Direct numeric editing of **`Line`** (`X1, Y1, X2, Y2`), **`Quad`** (`TL/TR/BR/BL X & Y`), **`Circle`** (`Center X/Y, Diameter, Thickness, Start Deg, End Deg`), or **`Text`** (`Text string, X, Y, Size`).
+  - Direct numeric editing of **`Line`** (`X1, Y1, X2, Y2`), **`Quad`** (`TL/TR/BR/BL X & Y`), **`Circle`** (`Center X/Y, Diameter, Thickness, Start Deg, End Deg`), or **`Text`** (`Text string, Align, X, Y, Size` down to `0.01`).
 
 ---
 
@@ -331,7 +357,7 @@ Maps directly to War Thunder's top-level `.blk` header properties and blocks:
 - **`Mil Standard` (`thousandth:t`)**: Selects angular mil formula **`USSR (1/6000)`**, **`NATO (1/6400)`**, or **`Real (1/6283)`** (live canvas preview adjusts `thousandth:b=true` coordinates accordingly).
 - **`lineSizeMult`** & **`fontSizeMult`**: Global line thickness and text size multipliers used by War Thunder.
 - **`Day Color` (`crosshairColor:c`)** + Alpha (`0–255`): Base reticle color and opacity in `Day` mode.
-- **`Light Color` (`crosshairLightColor:c`)** + Alpha (`0–255`): Illuminated reticle color and opacity in `Illum` mode.
+- **`Illum Color` (`crosshairLightColor:c`)** + Alpha (`0–255`): Illuminated reticle color and opacity in `Illum` mode.
 - **`NVG Color` (`crosshairNvColor:c`)** + Alpha (`0–255`): Night-vision optic reticle color and opacity in `NVG` mode.
 - **`Thermal Color` (`crosshairThermalColor:c`)** + Alpha (`0–255`): Thermal sight reticle color and opacity in `Thermal` mode.
 - **`Dist Offset` (`shotDistScaleOffset:i`)**: Horizontal pixel/scale offset for the ballistic distance scale (synced with Panel 3).
@@ -350,12 +376,14 @@ Maps directly to War Thunder's top-level `.blk` header properties and blocks:
 | **`S`** | Smooth Curve / Spline tool |
 | **`B`** | Freehand Brush / Pen tool |
 | **`Q`** | Filled Quad / Polygon tool |
+| **`F`** | Region Shade & Fill tool (Auto-Flood Region / Custom Polygon) |
 | **`R`** | Rectangle / Square tool |
 | **`C`** | Circle / Arc tool |
 | **`G`** | Tactical Shape Stamp tool |
-| **`T`** | Text Label tool |
+| **`T`** | Text / Sight Glyph / Font Vector tool |
 | **`E`** | Eraser tool |
 | **`H`** | Pan tool |
+| **`[` / `]` / `Alt + 0`** | Tilt viewport visually `-15°` / `+15°` / reset to `0°` *(does not modify `.blk` coordinates)* |
 | **`Spacebar + Drag`** or **`Middle-Click + Drag`** | Pan viewport temporarily from any tool |
 | **`Mouse Wheel`** | Zoom in/out toward the cursor |
 | **`Shift + Click / Drag`** | Multi-select (`V`), keep aspect ratio on Scale handles (`V`), axis-lock dragged HUD widgets (`V`), 15-degree snap on Rotate handles / Ref Image rotation / `L` / `P` / `S`, force Square (`R`), or interactive Stamp rotation (`G`) |
@@ -387,17 +415,17 @@ Maps directly to War Thunder's top-level `.blk` header properties and blocks:
 
 ### Workflow 2: Converting an Image or SVG Automatically with Auto-Draw
 1. Click **`Ref Image`** in the top bar (or drag-and-drop a `PNG`/`JPG`/`WebP`/`SVG` onto the canvas), or click **`Import .svg`** inside Panel 4 to import raw SVG vector paths directly without rasterization.
-2. In **Panel 4 (Ref Image & Auto-Draw)**, check **`Move / Resize Image Directly on Canvas`** and position the image inside the **16:9 viewport** (optionally enable **`Crop Trace Area`** to isolate one part of the image).
-3. Choose **`Smart Line Art (Pure Centerline)`** for clean crossing-free single strokes, **`Line Art + Solid Fills (Smart Hybrid)`** for solid eye/shadow fills (`drawQuads`) + strokes (`drawLines`), or **`Crisp Contours`** for sub-pixel silhouettes.
-4. Adjust **`Sensitivity`**, **`Spur Trim`**, and **`Curve Smoothing`** while watching the live preview (try **`Ink Mask + Vectors`** to inspect exact pixel detection). *(Enable **`Invert B/W`** for bright lines on a dark background, or **`Variable-Width Ink`** for calligraphic weight modulation).*
-5. Click **`Auto-Draw Image → Reticle`**, then refine individual chains with **Smooth Curves**, **Weld Gaps**, or **Optimize Sight**.
+2. In **Panel 4 (Ref Image & Auto-Draw)**, check **`Move / Resize Image on Canvas`** and position the image inside the **16:9 viewport** (optionally enable **`Crop Trace Area`** to isolate one part of the image).
+3. With **`Color Dot Mosaic (Full-Color Image)`** selected (default at **`Ultra (640px)`**, **`4000 dots`**, **`1.5x Contour Weight`**), the mosaic builds automatically for your image. Scrub **`Dot Budget`** to preview different budgets cleanly and adjust draw order anytime in **Panel 6** (`Top / Raise / Lower / Base`).
+4. For monochrome linework or shading instead of full-color dots, switch **Mode** to **`Smart Line Art (Pure Centerline)`**, **`Line Art + Solid Fills (Smart Hybrid)`**, **`Crisp Contours`**, or **`Manga Tone & Hatching`** and fine-tune **`Sensitivity`**, **`Spur Trim`**, and **`Smoothing`** (try **`Ink Mask + Vectors`** to inspect exact pixel detection).
+5. Click **`Auto-Draw to Reticle`**, then refine individual chains with **Smooth Curves**, **Weld Gaps**, **Region Shade & Fill (`F`)**, or **Optimize Sight**.
 
 ### Workflow 3: Building a Complete Sight + HUD Preset (`_reticle.blk` + `_preset.blk`)
 1. Design or trace your custom reticle on the canvas, and open **Panel 3: Tank Sight Preset (HUD)** to customize the 1920x1080 HUD widgets (or apply a quick template such as **`Pro Competitive HUD (All 5 Widgets)`** or **`Minimal Custom HUD (Default)`**).
 2. Toggle **`Drag HUD`** to drag **`RF`**, **`Turret`**, **`FOV`**, **`Ready`**, and **`Ammo`** into exact 1920x1080 positions with live snap guides, and configure **`reticle {}`** thickness/font overrides and 4-mode optic colors (**Day** / **Illum** / **NVG** / **Thermal**).
 3. Set **Export Mode** to **`Both Files (<name>_reticle.blk + <name>_preset.blk)`** (or click **`Save Both`**).
 4. **WT Reticle Studio** automatically exports two clean, separated files:
-   - **`<filename>_reticle.blk`** (pure reticle geometry, `matchExpClass`, and distance scales—zero HUD preset pollution)
+   - **`<filename>_reticle.blk`** (pure reticle geometry, `matchExpClass`, and distance scales, with zero HUD preset pollution)
    - **`<filename>_preset.blk`** (pure 1920x1080 HUD layout + 4-mode colors, with `crosshair:t="<filename>_reticle"` automatically linking to your companion reticle file).
 
 ---
@@ -408,13 +436,13 @@ War Thunder separates **Reticles** (the drawn vector lines, circles, quads, and 
 
 1. Click **`Save .blk`** in the top-right corner of **WT Reticle Studio** (or press **`Ctrl + S`** / click **`Save Both`** in Panel 3). Make sure your base filename **does not contain spaces** (for example, `mandala`).
 2. Place the two exported files into their corresponding War Thunder **`UserSights`** folders:
-   - **File 1 — Reticle (`<filename>_reticle.blk`)**:
+   - **File 1: Reticle (`<filename>_reticle.blk`)**:
      - **For ALL ground vehicles at once**:
        `C:\Users\<username>\Documents\My Games\WarThunder\Saves\<player-ID>\production\UserSights\all_tanks\<filename>_reticle.blk`
        *(Make sure the vehicle classes you want are checked under **`matchExpClass (all_tanks)`** in **Sight Global Settings (CDK)**; all four are enabled by default).*
      - **Or for a specific tank only**:
        `C:\Users\<username>\Documents\My Games\WarThunder\Saves\<player-ID>\production\UserSights\<tank-ID>\<filename>_reticle.blk`
-   - **File 2 — HUD Preset (`<filename>_preset.blk`)**:
+   - **File 2: HUD Preset (`<filename>_preset.blk`)**:
      - Place in your **`tank_sight_presets`** folder:
        `C:\Users\<username>\Documents\My Games\WarThunder\Saves\<player-ID>\production\UserSights\tank_sight_presets\<filename>_preset.blk`
      - *(Note: HUD widget blocks placed inside `all_tanks` or `<tank-ID>` are ignored by War Thunder, and `drawLines` placed inside `tank_sight_presets` are ignored. Exporting `<filename>_preset.blk` automatically sets `crosshair:t="<filename>_reticle"` so selecting the preset loads your reticle too.)*

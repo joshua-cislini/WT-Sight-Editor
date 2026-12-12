@@ -114,7 +114,7 @@
         <input type="file" id="fileRefImg" accept="image/*" hidden />
         <div class="v-sep"></div>
         <button id="btnExportPng" class="btn btn-ghost btn-sm"
-          title="Export a high-resolution PNG screenshot of the reticle">PNG</button>
+          title="Export PNG screenshot of the reticle (Shift+Click for 4K 3840x2160)">PNG</button>
         <button id="btnViewCode" class="btn btn-secondary btn-sm" title="Inspect or edit raw .blk source">Raw .blk</button>
         <button id="btnOpenGuide" class="btn btn-ghost btn-sm"
           title="Quick usage and War Thunder sight installation guide">Guide</button>
@@ -126,6 +126,7 @@
     <div class="workspace">
       <!-- Left Tool Palette -->
       <aside class="toolbar" aria-label="Drawing Tools">
+        <div class="toolbar-scroll">
         <button class="tool-btn active" data-tool="select" aria-label="Select tool (V)"
           title="Select, move, scale, rotate, or edit vertices (V)">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
@@ -187,6 +188,18 @@
             <polygon points="5 7 16 4 20 15 9 20" />
           </svg>
           <span class="kbd">Q</span>
+        </button>
+
+        <button class="tool-btn" data-tool="hatchfill" aria-label="Region shade and fill tool (F)"
+          title="Region Shade &amp; Fill (F): Auto-Flood Region or Custom Polygon with Parallel Shading, Cross-Grid, Solid Strips, or Solid Fill">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="4 6 19 4 20 18 6 20" />
+            <line x1="7" y1="15" x2="14" y2="6" />
+            <line x1="10" y1="19" x2="19" y2="8" />
+            <line x1="15" y1="19" x2="20" y2="13" />
+          </svg>
+          <span class="kbd">F</span>
         </button>
 
         <button class="tool-btn" data-tool="rect" aria-label="Rectangle tool (R)"
@@ -284,6 +297,16 @@
             <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
           </svg>
         </button>
+        </div>
+        <div class="toolbar-footer">
+          <button id="btnDebugStats" class="tool-action-btn toolbar-perf-btn" aria-label="Toggle Performance Telemetry"
+            aria-pressed="false" title="Toggle Performance Telemetry (FPS, Frame Time, Caches, Memory)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+            </svg>
+          </button>
+        </div>
       </aside>
 
       <!-- Center Stage Column: Viewport Control Strip + Interactive Canvas -->
@@ -360,208 +383,36 @@
         <main class="stage" id="canvasStage">
           <canvas id="reticleCanvas"></canvas>
 
-          <div class="tool-hint" id="toolHint">
-            Click or drag to select, Shift+Click multi-select, drag handles to scale or rotate, arrow keys nudge
-          </div>
-
-          <div class="debug-perf-widget mono" id="debugPerfWidget" hidden aria-live="off">
-            <div class="debug-perf-head">
-              <span class="debug-perf-fps" id="dbgFps">-- FPS</span>
-              <span class="debug-perf-path" id="dbgPath">Idle</span>
-            </div>
-            <div class="debug-perf-grid">
-              <span class="debug-perf-k">Frame</span><span class="debug-perf-v" id="dbgFrame">0.00 ms</span>
-              <span class="debug-perf-k">Vec Cache</span><span class="debug-perf-v" id="dbgVecCache">--</span>
-              <span class="debug-perf-k">Sel Layer</span><span class="debug-perf-v" id="dbgSelCache">Idle</span>
-              <span class="debug-perf-k">Primitives</span><span class="debug-perf-v" id="dbgPrims">0</span>
-              <span class="debug-perf-k">Canvas</span><span class="debug-perf-v" id="dbgCanvas">--</span>
-              <span class="debug-perf-k">Canvas RAM</span><span class="debug-perf-v" id="dbgVram">0.0 MB</span>
-              <span class="debug-perf-k" id="dbgHeapLabel">JS Heap</span><span class="debug-perf-v" id="dbgHeap">N/A</span>
-            </div>
-          </div>
-
-          <div class="drop-overlay" id="dropOverlay" hidden>
-            <div class="drop-box">
-              <strong>Drop .blk Sight or Reference Image</strong>
-              <span>.blk opens or overlays sight — PNG, JPG, SVG, or WebP loads reference image for tracing</span>
-            </div>
-          </div>
-
-          <div class="text-popover" id="textInputPopover" hidden>
-            <div class="text-popover-title">War Thunder Text Element</div>
-            <input type="text" id="textPopoverInput" placeholder="Label text..." />
-            <div class="text-popover-row">
-              <label>Size <input type="number" id="textPopoverSize" step="0.1" min="0.1" max="10" value="1" /></label>
-              <label>Align
-                <select id="textPopoverAlign">
-                  <option value="0">Center (0)</option>
-                  <option value="1">Left (1)</option>
-                  <option value="-1">Right (-1)</option>
-                </select>
-              </label>
-            </div>
-            <div class="text-popover-actions">
-              <button id="btnTextCancel" class="btn btn-ghost btn-sm">Cancel</button>
-              <button id="btnTextConfirm" class="btn btn-primary btn-sm">Place Text</button>
-            </div>
-          </div>
-
-          <div class="range-preview-bar" id="rangePreviewBar" hidden>
-            <div class="range-preview-row">
-              <button id="btnRangePlay" class="hud-btn range-play-btn" aria-label="Play range sweep"
-                aria-pressed="false" title="Auto-sweep rangefinder (Play / Pause)">
-                <svg class="icon-play" viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
-                  <polygon points="7 5 19 12 7 19 7 5" />
-                </svg>
-                <svg class="icon-pause" viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
-                  <rect x="6" y="5" width="4" height="14" rx="1" />
-                  <rect x="14" y="5" width="4" height="14" rx="1" />
-                </svg>
-              </button>
-              <input type="range" id="rngPreviewDist" min="0" max="4000" step="10" value="0"
-                title="Simulate distance zeroing (meters)" />
-              <span class="val-pill mono" id="lblPreviewDist">0 m</span>
-              <span class="badge mono" id="lblPreviewDrop">0.0 mil</span>
-              <button id="btnRangeReset" class="hud-btn" title="Reset range to 0m">0m</button>
-              <button id="btnRangeClose" class="hud-btn hud-btn-icon" aria-label="Close Rangefinder Preview"
-                title="Close Rangefinder Preview">
+          <div class="tool-options-widget" id="toolOptionsBox" aria-label="Active Tool Options">
+            <div class="tool-options-header">
+              <span class="sub-title" id="toolOptionsTitle">Active Tool Options</span>
+              <button type="button" id="btnToggleToolOptions" class="tool-options-collapse-btn"
+                aria-expanded="true" aria-controls="toolOptionsBody" title="Collapse or expand tool options">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75"
                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
+                  <polyline points="6 15 12 9 18 15" />
                 </svg>
               </button>
             </div>
-            <div class="range-preview-row range-preview-meta">
-              <select id="selPreviewShell" class="mini-select" title="Ballistic shell profile for range simulation">
-                <option value="auto">Auto (935 m/s)</option>
-                <option value="panther_apcbc">Panther APCBC (935 m/s)</option>
-                <option value="tiger_aphe">Tiger 88 APHE (773 m/s)</option>
-                <option value="he_700">HE Frag (700 m/s)</option>
-                <option value="apcr_1120">APCR (1120 m/s)</option>
-                <option value="apfsds_1650">APFSDS (1650 m/s)</option>
-              </select>
-              <input type="number" id="numPreviewSpeed" class="mini-num" min="100" max="2500" step="5" value="935"
-                title="Gun shell muzzle velocity (m/s)" />
-              <span class="muted-note">m/s</span>
-              <span class="muted-note">Zoom</span>
-              <input type="range" id="rngPreviewZoom" min="0.5" max="3.5" step="0.05" value="1"
-                title="Optic zoom simulation (scales thousandth:b=yes elements)" />
-              <span class="val-pill mono" id="lblPreviewZoom">1.00x</span>
-              <label class="inline-check" title="Show circular dial pivot and ring guides">
-                <input type="checkbox" id="chkPreviewGuides" checked />
-                <span>Guides</span>
-              </label>
-              <button id="btnRangeSimHud" class="hud-btn"
-                title="Simulate laser rangefinder progress bar and gun reload countdown">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"
-                  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                </svg>
-                <span>RF / Reload</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="viewport-hud">
-            <span class="hud-item mono" id="hudCoords">X: 0.0000 Y: 0.0000</span>
-            <div class="v-sep"></div>
-            <div class="hud-zoom">
-              <button id="btnZoomOut" class="hud-btn" aria-label="Zoom out" title="Zoom Out">-</button>
-              <span id="zoomLabel" class="mono">100%</span>
-              <button id="btnZoomIn" class="hud-btn" aria-label="Zoom in" title="Zoom In">+</button>
-              <button id="btnFitView" class="hud-btn" title="Fit Reticle to Screen">Fit</button>
-              <button id="btnCenterOrigin" class="hud-btn" title="Center View at (0,0)">Origin</button>
-            </div>
-            <div class="v-sep"></div>
-            <span class="hud-item mono" id="hudStats">L: 0 | Q: 0 | C: 0 | T: 0</span>
-            <div class="v-sep"></div>
-            <button id="btnDebugStats" class="hud-btn" aria-pressed="false" title="Toggle Performance Telemetry (FPS, Frame Time, Caches, Memory)">
-              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-              </svg>
-              <span>Perf</span>
-            </button>
-          </div>
-        </main>
-      </div>
-
-      <!-- Right Inspector & Studio Sidebar -->
-      <aside class="inspector" aria-label="Sight Inspector and Studio Controls">
-        <!-- 1. Drawing, Symmetry & Active Tool Options -->
-        <details class="panel" open>
-          <summary class="panel-header">Drawing &amp; Tool Options</summary>
-          <div class="panel-body">
-            <div class="toggle-grid">
-              <label class="toggle-chip" title="Mirror everything you draw horizontally across X=0">
-                <input type="checkbox" id="chkMirrorX" />
-                <span>Mirror X</span>
-              </label>
-              <label class="toggle-chip" title="Mirror everything you draw vertically across Y=0">
-                <input type="checkbox" id="chkMirrorY" />
-                <span>Mirror Y</span>
-              </label>
-              <label class="toggle-chip" title="Snap pointer to coordinate grid">
-                <input type="checkbox" id="chkSnapGrid" />
-                <span>Snap Grid</span>
-              </label>
-              <label class="toggle-chip" title="Snap pointer to existing shape endpoints and corners">
-                <input type="checkbox" id="chkSnapVertex" checked />
-                <span>Snap Vertex</span>
-              </label>
-              <label class="toggle-chip" title="Display coordinate grid on canvas">
-                <input type="checkbox" id="chkShowGrid" checked />
-                <span>Show Grid</span>
-              </label>
-              <label class="toggle-chip" title="Color-code Base Layer (Blue) vs Drawn Art (Green) for easy editing">
-                <input type="checkbox" id="chkColorLayers" />
-                <span>Color Layers</span>
-                <span class="chip-color-dots" aria-hidden="true">
-                  <span class="chip-dot base-dot"></span>
-                  <span class="chip-dot draw-dot"></span>
-                </span>
-              </label>
-              <label class="toggle-chip"
-                title="Color-code shapes by motion type: Static (White), Vertical move:b (Cyan), Radial moveRadial (Amber)">
-                <input type="checkbox" id="chkColorMotion" />
-                <span>Color Motion</span>
-                <span class="chip-color-dots" aria-hidden="true">
-                  <span class="chip-dot static-dot"></span>
-                  <span class="chip-dot vertical-dot"></span>
-                  <span class="chip-dot radial-dot"></span>
-                </span>
-              </label>
-            </div>
-
-            <div class="field-row">
-              <label for="numGridStep">Grid Step</label>
-              <input type="number" id="numGridStep" value="0.025" step="0.005" min="0.001" max="10" />
-              <label class="inline-check" title="Preview dynamic crosshair_distances ticks">
-                <input type="checkbox" id="chkShowTicks" checked />
-                <span>Ticks</span>
-              </label>
-            </div>
-
-            <div class="field-row field-row-checks">
-              <span class="field-prefix">Draw</span>
-              <label
-                title="Drawn shapes move vertically with range correction (move:b=true; mutually exclusive with radial)">
-                <input type="checkbox" id="chkDefaultMove" />
-                <span>move:b</span>
-              </label>
-              <label title="Drawn shapes use thousandths/mils coordinates (thousandth:b=true)">
-                <input type="checkbox" id="chkDefaultThousandth" />
-                <span>mils</span>
-              </label>
-              <label
-                title="Drawn shapes rotate radially around (0,0) with range adjustment (moveRadial:b=yes; mutually exclusive with move:b)">
-                <input type="checkbox" id="chkDefaultMoveRadial" />
-                <span>radial</span>
-              </label>
-            </div>
-
-            <div class="sub-box" id="toolOptionsBox">
-              <div class="sub-title" id="toolOptionsTitle">Active Tool Options</div>
+            <div class="tool-options-body" id="toolOptionsBody">
+              <!-- Select Options -->
+              <div class="field-row" data-opt="select">
+                <label for="selMarqueeMode">Selection Shape</label>
+                <select id="selMarqueeMode">
+                  <option value="box">Box Marquee</option>
+                  <option value="lasso">Freehand Lasso</option>
+                </select>
+              </div>
+              <div class="field-row" data-opt="select">
+                <label for="selSelectFilter">Filter</label>
+                <select id="selSelectFilter">
+                  <option value="all">All Shapes</option>
+                  <option value="line">Lines Only</option>
+                  <option value="quad">Quads Only</option>
+                  <option value="circle">Circles Only</option>
+                  <option value="text">Texts / Dots Only</option>
+                </select>
+              </div>
 
               <!-- Freehand Options -->
               <div class="field-row" data-opt="freehand">
@@ -588,12 +439,14 @@
                 <input type="range" id="rngBrushWidth" min="0.001" max="0.03" step="0.0005" value="0.004" />
                 <span class="val-pill mono" id="lblBrushWidth">0.0040</span>
               </div>
-              <div class="field-row" data-opt="freehand-width">
-                <label for="chkBrushTaper" title="Taper thickness smoothly at stroke start and end (Ribbon mode)">Taper
-                  Ends</label>
-                <label class="toggle-chip flex-1">
+              <div class="toggle-grid" data-opt="freehand-width">
+                <label class="toggle-chip" title="Taper thickness smoothly at stroke start and end (Ribbon mode)">
                   <input type="checkbox" id="chkBrushTaper" />
                   <span>Taper Ends</span>
+                </label>
+                <label class="toggle-chip" title="Add rounded semicircular fan caps to ribbon stroke ends">
+                  <input type="checkbox" id="chkBrushRoundCaps" />
+                  <span>Round Caps</span>
                 </label>
               </div>
 
@@ -638,8 +491,11 @@
                 <select id="selStampType">
                   <option value="chevron">Aiming Chevron (^)</option>
                   <option value="star">Star</option>
+                  <option value="sparkle">Sparkle Star (4-Pt)</option>
                   <option value="ngon">Regular Polygon (N-Gon)</option>
                   <option value="cross">Tactical Cross (+)</option>
+                  <option value="heart">Heart</option>
+                  <option value="checkmark">Checkmark</option>
                 </select>
               </div>
               <div class="field-row" data-opt="stamp">
@@ -652,12 +508,332 @@
                 <span class="val-pill mono" id="lblStampInner">0.45</span>
               </div>
 
+              <!-- Region Shade & Fill (F) Options -->
+              <div class="field-row" data-opt="hatchfill">
+                <label for="selHatchInput">Input</label>
+                <select id="selHatchInput">
+                  <option value="wand">Auto-Flood Region</option>
+                  <option value="poly">Custom Polygon</option>
+                </select>
+              </div>
+              <div class="field-row" data-opt="hatchfill">
+                <label for="selHatchOutput">Output</label>
+                <select id="selHatchOutput">
+                  <option value="lines">Parallel Shading (drawLines)</option>
+                  <option value="cross">Cross-Grid (drawLines)</option>
+                  <option value="quads">Solid Strips (drawQuads)</option>
+                  <option value="solid">Solid Fill (drawQuads)</option>
+                </select>
+              </div>
+              <div class="field-row" data-opt="hatchfill" id="hatchAngleRow">
+                <label for="rngHatchAngle">Angle</label>
+                <input type="range" id="rngHatchAngle" min="-90" max="90" step="5" value="45" />
+                <span class="val-pill mono" id="lblHatchAngle">45°</span>
+              </div>
+              <div class="field-row" data-opt="hatchfill" id="hatchSpacingRow">
+                <label for="rngHatchSpacing">Spacing</label>
+                <input type="range" id="rngHatchSpacing" min="0.002" max="0.06" step="0.001" value="0.012" />
+                <span class="val-pill mono" id="lblHatchSpacing">0.012</span>
+              </div>
+              <div class="field-row" data-opt="hatchfill" id="hatchWidthRow">
+                <label for="rngHatchWidth">Band Width</label>
+                <input type="range" id="rngHatchWidth" min="0.001" max="0.02" step="0.0005" value="0.004" />
+                <span class="val-pill mono" id="lblHatchWidth">0.0040</span>
+              </div>
+              <div class="field-row" data-opt="hatchfill" id="wandGapRow">
+                <label for="rngWandGap" title="Boundary barrier thickness used by Auto-Flood Region to bridge tiny perimeter gaps">Gap Bridge</label>
+                <input type="range" id="rngWandGap" min="1" max="6" step="1" value="2" />
+                <span class="val-pill mono" id="lblWandGap">2px</span>
+              </div>
+              <div class="btn-row" data-opt="hatchfill">
+                <button type="button" id="btnHatchEyedropper" class="btn btn-xs btn-secondary full-width"
+                  title="Click canvas/reference image to map sampled tone directly to shading spacing">Sample Ref Tone → Spacing</button>
+              </div>
+
               <!-- Eraser Options -->
               <div class="field-row" data-opt="eraser">
-                <label for="rngEraserRadius">Eraser Size</label>
+                <label for="selEraserMode">Mode</label>
+                <select id="selEraserMode">
+                  <option value="split">Precision Slice</option>
+                  <option value="whole">Delete Whole</option>
+                </select>
+              </div>
+              <div class="field-row" data-opt="eraser">
+                <label for="selEraserFilter">Target</label>
+                <select id="selEraserFilter">
+                  <option value="all">All Shapes</option>
+                  <option value="line">Lines Only</option>
+                  <option value="quad">Quads Only</option>
+                  <option value="circle">Circles Only</option>
+                  <option value="text">Texts / Dots Only</option>
+                </select>
+              </div>
+              <div class="field-row" data-opt="eraser">
+                <label for="rngEraserRadius">Brush Radius</label>
                 <input type="range" id="rngEraserRadius" min="4" max="60" step="2" value="16" />
                 <span class="val-pill mono" id="lblEraserRadius">16px</span>
               </div>
+            </div>
+          </div>
+
+          <div class="tool-hint" id="toolHint">
+            Click or drag to select, Shift+Click multi-select, drag handles to scale or rotate, arrow keys nudge
+          </div>
+
+          <div class="autosave-banner" id="autosaveBanner" role="status" hidden>
+            <span class="autosave-banner-text" id="autosaveBannerText">Unsaved local session found</span>
+            <button id="btnRestoreAutosave" class="btn btn-xs btn-primary">Restore</button>
+            <button id="btnDismissAutosave" class="btn btn-xs btn-ghost">Dismiss</button>
+          </div>
+
+          <div class="debug-perf-widget mono" id="debugPerfWidget" hidden aria-live="off">
+            <div class="debug-perf-head">
+              <span class="debug-perf-fps" id="dbgFps">-- FPS</span>
+              <span class="debug-perf-path" id="dbgPath">Idle</span>
+            </div>
+            <div class="debug-perf-grid">
+              <span class="debug-perf-k">Frame</span><span class="debug-perf-v" id="dbgFrame">0.00 ms</span>
+              <span class="debug-perf-k">Vec Cache</span><span class="debug-perf-v" id="dbgVecCache">--</span>
+              <span class="debug-perf-k">Sel Layer</span><span class="debug-perf-v" id="dbgSelCache">Idle</span>
+              <span class="debug-perf-k">Primitives</span><span class="debug-perf-v" id="dbgPrims">0</span>
+              <span class="debug-perf-k">Canvas</span><span class="debug-perf-v" id="dbgCanvas">--</span>
+              <span class="debug-perf-k">Canvas RAM</span><span class="debug-perf-v" id="dbgVram">0.0 MB</span>
+              <span class="debug-perf-k" id="dbgHeapLabel">JS Heap</span><span class="debug-perf-v" id="dbgHeap">N/A</span>
+            </div>
+          </div>
+
+          <div class="drop-overlay" id="dropOverlay" hidden>
+            <div class="drop-box">
+              <strong>Drop .blk Sight or Reference Image</strong>
+              <span>.blk opens or overlays sight; PNG, JPG, SVG, or WebP loads reference image for tracing</span>
+            </div>
+          </div>
+
+          <div class="text-popover" id="textInputPopover" hidden>
+            <div class="text-popover-title">War Thunder Text Element</div>
+            <div class="text-popover-row">
+              <label class="flex-1">Output
+                <select id="selTextPopoverMode">
+                  <option value="native">Native WT Text (drawTexts)</option>
+                  <option value="vecLines">Vector Outlines (drawLines)</option>
+                  <option value="vecQuads">Vector Filled (drawQuads)</option>
+                </select>
+              </label>
+            </div>
+            <input type="text" id="textPopoverInput" placeholder="Label text or sight glyph..." />
+            <div class="text-popover-symbols" id="textPopoverSymbolsRow">
+              <button type="button" class="btn btn-xs btn-secondary symbol-btn" data-insert-sym="&#x2512;"
+                title="Insert War Thunder filled circle dot (U+2512)">● Dot (┒)</button>
+              <button type="button" class="btn btn-xs btn-secondary symbol-btn" data-insert-sym="&#x252A;"
+                title="Insert War Thunder horizontal bar (U+252A)">▬ H-Bar (┪)</button>
+              <button type="button" class="btn btn-xs btn-secondary symbol-btn" data-insert-sym="&#x2503;"
+                title="Insert War Thunder vertical bar (U+2503)">▮ V-Bar (┃)</button>
+            </div>
+            <div class="text-popover-row" id="textPopoverFontRow" hidden>
+              <label class="flex-1">Font
+                <select id="selTextPopoverFont">
+                  <option value="sans-serif">Sans-Serif</option>
+                  <option value="serif">Serif</option>
+                  <option value="monospace">Monospace</option>
+                  <option value="Impact, sans-serif">Impact / Stencil</option>
+                  <option value="cursive">Script / Cursive</option>
+                </select>
+              </label>
+              <label class="inline-check" title="Bold weight for vectorized text">
+                <input type="checkbox" id="chkTextPopoverBold" checked />
+                <span>Bold</span>
+              </label>
+            </div>
+            <div class="text-popover-row">
+              <label>Size <input type="number" id="textPopoverSize" step="0.1" min="0.01" max="20" value="1" /></label>
+              <label>Align
+                <select id="textPopoverAlign">
+                  <option value="0">Center (0)</option>
+                  <option value="1">Left (1)</option>
+                  <option value="-1">Right (-1)</option>
+                </select>
+              </label>
+            </div>
+            <div class="text-popover-color-row" id="textPopoverColorRow">
+              <label class="inline-check" title="Override reticle mode color with per-text RGBA color:c">
+                <input type="checkbox" id="chkTextPopoverColor" />
+                <span>RGBA Override</span>
+              </label>
+              <input type="color" id="colTextPopover" value="#34d399" title="Per-text RGBA color" />
+              <input type="range" id="rngTextPopoverAlpha" min="10" max="255" step="1" value="255" title="Text alpha" />
+              <span class="val-pill mono" id="lblTextPopoverAlpha">100%</span>
+              <button type="button" id="btnTextPopoverPick" class="btn btn-xs btn-ghost"
+                title="Sample color directly from canvas">Pick</button>
+            </div>
+            <div class="text-popover-actions">
+              <button id="btnTextCancel" class="btn btn-ghost btn-sm">Cancel</button>
+              <button id="btnTextConfirm" class="btn btn-primary btn-sm">Place Text</button>
+            </div>
+          </div>
+
+          <div class="range-preview-bar" id="rangePreviewBar" hidden>
+            <div class="range-preview-row">
+              <button id="btnRangePlay" class="hud-btn range-play-btn" aria-label="Play range sweep"
+                aria-pressed="false" title="Auto-sweep rangefinder (Play / Pause)">
+                <svg class="icon-play" viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+                  <polygon points="7 5 19 12 7 19 7 5" />
+                </svg>
+                <svg class="icon-pause" viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+                  <rect x="6" y="5" width="4" height="14" rx="1" />
+                  <rect x="14" y="5" width="4" height="14" rx="1" />
+                </svg>
+              </button>
+              <input type="range" id="rngPreviewDist" min="0" max="3200" step="10" value="0"
+                title="Simulate distance zeroing (meters)" />
+              <span class="val-pill mono" id="lblPreviewDist">0 m</span>
+              <span class="badge mono" id="lblPreviewDrop">0.0 mil</span>
+              <button id="btnRangeReset" class="hud-btn" title="Reset range to 0m">0m</button>
+              <button id="btnRangeClose" class="hud-btn hud-btn-icon" aria-label="Close Rangefinder Preview"
+                title="Close Rangefinder Preview">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75"
+                  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            </div>
+            <div class="range-preview-row range-preview-meta">
+              <select id="selPreviewShell" class="mini-select" title="Ballistic shell profile for range simulation">
+                <option value="auto">Auto (935 m/s)</option>
+                <option value="panther_apcbc">Panther APCBC (935 m/s)</option>
+                <option value="tiger_aphe">Tiger 88 APHE (773 m/s)</option>
+                <option value="he_700">HE Frag (700 m/s)</option>
+                <option value="apcr_1120">APCR (1120 m/s)</option>
+                <option value="apfsds_1650">APFSDS (1650 m/s)</option>
+              </select>
+              <input type="number" id="numPreviewSpeed" class="mini-num" min="100" max="2500" step="5" value="935"
+                title="Gun shell muzzle velocity (m/s)" />
+              <span class="muted-note">m/s</span>
+              <span class="muted-note">Max</span>
+              <input type="number" id="numPreviewMaxDist" class="mini-num range-max-num" min="100" max="10000" step="100" value="3200"
+                title="Maximum rangefinder preview distance in meters (100–10,000 m)" />
+              <span class="muted-note">m</span>
+              <span class="muted-note">Zoom</span>
+              <input type="range" id="rngPreviewZoom" min="0.5" max="3.5" step="0.05" value="1"
+                title="Optic zoom simulation (scales thousandth:b=yes elements)" />
+              <span class="val-pill mono" id="lblPreviewZoom">1.00x</span>
+              <label class="inline-check" title="Show circular dial pivot and ring guides">
+                <input type="checkbox" id="chkPreviewGuides" checked />
+                <span>Guides</span>
+              </label>
+              <button id="btnRangeSimHud" class="hud-btn"
+                title="Simulate laser rangefinder progress bar and gun reload countdown">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"
+                  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                </svg>
+                <span>RF / Reload</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="viewport-hud">
+            <span class="hud-item mono" id="hudCoords">X: 0.0000 Y: 0.0000</span>
+            <div class="v-sep"></div>
+            <div class="hud-zoom">
+              <button id="btnZoomOut" class="hud-btn" aria-label="Zoom out" title="Zoom Out">-</button>
+              <span id="zoomLabel" class="mono">100%</span>
+              <button id="btnZoomIn" class="hud-btn" aria-label="Zoom in" title="Zoom In">+</button>
+              <button id="btnFitView" class="hud-btn" title="Fit Reticle to Screen">Fit</button>
+              <button id="btnCenterOrigin" class="hud-btn" title="Center View at (0,0)">Origin</button>
+            </div>
+            <div class="v-sep"></div>
+            <div class="hud-rot">
+              <button id="btnViewRotCCW" class="hud-btn" aria-label="Tilt view -15 degrees"
+                title="Tilt View -15° ([)">↺</button>
+              <button id="btnViewRotReset" class="hud-btn mono"
+                title="Reset View Tilt (Alt+0)">0°</button>
+              <button id="btnViewRotCW" class="hud-btn" aria-label="Tilt view +15 degrees"
+                title="Tilt View +15° (])">↻</button>
+            </div>
+            <div class="v-sep"></div>
+            <span class="hud-item mono" id="hudStats">L: 0 | Q: 0 | C: 0 | T: 0</span>
+          </div>
+        </main>
+      </div>
+
+      <!-- Right Inspector & Studio Sidebar -->
+      <aside class="inspector" aria-label="Sight Inspector and Studio Controls">
+        <!-- 1. Drawing, Symmetry & Grid Options -->
+        <details class="panel" open>
+          <summary class="panel-header">Drawing &amp; Grid Options</summary>
+          <div class="panel-body">
+            <div class="toggle-grid">
+              <label class="toggle-chip" title="Mirror everything you draw horizontally across X=0">
+                <input type="checkbox" id="chkMirrorX" />
+                <span>Mirror X</span>
+              </label>
+              <label class="toggle-chip" title="Mirror everything you draw vertically across Y=0">
+                <input type="checkbox" id="chkMirrorY" />
+                <span>Mirror Y</span>
+              </label>
+              <label class="toggle-chip" title="Snap pointer to coordinate grid">
+                <input type="checkbox" id="chkSnapGrid" />
+                <span>Snap Grid</span>
+              </label>
+              <label class="toggle-chip" title="Snap pointer to existing shape endpoints and corners">
+                <input type="checkbox" id="chkSnapVertex" checked />
+                <span>Snap Vertex</span>
+              </label>
+              <label class="toggle-chip" title="Display coordinate grid on canvas">
+                <input type="checkbox" id="chkShowGrid" checked />
+                <span>Show Grid</span>
+              </label>
+              <label class="toggle-chip" title="Color-code Base Layer (Blue) vs Drawn Art (Green) for easy editing">
+                <input type="checkbox" id="chkColorLayers" />
+                <span>Color Layers</span>
+                <span class="chip-color-dots" aria-hidden="true">
+                  <span class="chip-dot base-dot"></span>
+                  <span class="chip-dot draw-dot"></span>
+                </span>
+              </label>
+              <label class="toggle-chip"
+                title="Color-code shapes by motion type: Static (White), Vertical move:b (Cyan), Radial moveRadial (Amber)">
+                <input type="checkbox" id="chkColorMotion" />
+                <span>Color Motion</span>
+                <span class="chip-color-dots" aria-hidden="true">
+                  <span class="chip-dot static-dot"></span>
+                  <span class="chip-dot vertical-dot"></span>
+                  <span class="chip-dot radial-dot"></span>
+                </span>
+              </label>
+              <label class="toggle-chip"
+                title="Draw a contrasting outline halo behind shapes for visibility over dark reference images or map backdrops">
+                <input type="checkbox" id="chkContrastHalo" />
+                <span>Contrast Halo</span>
+              </label>
+            </div>
+
+            <div class="field-row">
+              <label for="numGridStep">Grid Step</label>
+              <input type="number" id="numGridStep" value="0.025" step="0.005" min="0.001" max="10" />
+              <label class="inline-check" title="Preview dynamic crosshair_distances ticks">
+                <input type="checkbox" id="chkShowTicks" checked />
+                <span>Ticks</span>
+              </label>
+            </div>
+
+            <div class="field-row field-row-checks">
+              <span class="field-prefix">Draw</span>
+              <label
+                title="Drawn shapes move vertically with range correction (move:b=true; mutually exclusive with radial)">
+                <input type="checkbox" id="chkDefaultMove" />
+                <span>move:b</span>
+              </label>
+              <label title="Drawn shapes use thousandths/mils coordinates (thousandth:b=true)">
+                <input type="checkbox" id="chkDefaultThousandth" />
+                <span>mils</span>
+              </label>
+              <label
+                title="Drawn shapes rotate radially around (0,0) with range adjustment (moveRadial:b=yes; mutually exclusive with move:b)">
+                <input type="checkbox" id="chkDefaultMoveRadial" />
+                <span>radial</span>
+              </label>
             </div>
           </div>
         </details>
@@ -809,8 +985,8 @@
               <select id="selDocType"
                 title="War Thunder stores Reticles (all_tanks / <tank-ID>) and HUD Presets (tank_sight_presets) in two separate files">
                 <option value="both">Both Files (&lt;name&gt;_reticle.blk + &lt;name&gt;_preset.blk)</option>
-                <option value="sight">Reticle Only (&lt;name&gt;_reticle.blk — all_tanks)</option>
-                <option value="hud_preset">HUD Preset Only (&lt;name&gt;_preset.blk — tank_sight_presets)</option>
+                <option value="sight">Reticle Only (&lt;name&gt;_reticle.blk, all_tanks)</option>
+                <option value="hud_preset">HUD Preset Only (&lt;name&gt;_preset.blk, tank_sight_presets)</option>
               </select>
             </div>
 
@@ -821,6 +997,8 @@
                 title="Export only <filename>_reticle.blk for UserSights/all_tanks/ or <tank-ID>">_reticle.blk</button>
               <button id="btnSavePresetOnly" class="btn btn-xs btn-secondary"
                 title="Export only <filename>_preset.blk for UserSights/tank_sight_presets/">_preset.blk</button>
+              <button id="btnSaveZip" class="btn btn-xs btn-secondary"
+                title="Package UserSights/all_tanks/ (and tank_sight_presets/ when HUD active) into a ready-to-extract .zip">Bundle .zip</button>
             </div>
 
             <div class="sub-box">
@@ -1067,7 +1245,7 @@
         </details>
 
         <!-- 4. Reference Image & Pro Auto-Draw -->
-        <details class="panel" open>
+        <details class="panel" id="refImagePanel" open>
           <summary class="panel-header">Ref Image &amp; Auto-Draw</summary>
           <div class="panel-body">
             <div class="btn-row">
@@ -1121,6 +1299,44 @@
               <input type="file" id="fileImportSvg" accept=".svg,image/svg+xml" hidden />
             </div>
 
+            <!-- Optional Paired Tone / Shading Image (Dual-Image Manga Mode) -->
+            <div class="sub-box tone-ref-box" id="toneRefBox">
+              <div class="sub-header-row">
+                <span class="sub-title">Paired Tone / Shade Image (Optional)</span>
+                <span class="badge mono" id="toneImgStatus">Single-Image</span>
+              </div>
+              <div class="btn-row">
+                <button id="btnToneUpload" class="btn btn-xs btn-secondary flex-1"
+                  title="Optional shaded/colored image used for hatching &amp; dark fills while keeping outlines from the primary image">Load Tone Image</button>
+                <button id="btnToneSwap" class="btn btn-xs btn-ghost"
+                  title="Swap primary outline image and paired tone/shade image" disabled>Swap</button>
+                <button id="btnToneClear" class="btn btn-xs btn-ghost" disabled>Clear</button>
+                <input type="file" id="fileToneImg" accept="image/*" hidden />
+              </div>
+              <div id="toneRefControls" class="tone-ref-controls" hidden>
+                <div class="field-row">
+                  <label class="inline-check" title="Overlay paired tone image on canvas for alignment">
+                    <input type="checkbox" id="chkToneVis" />
+                    <span>Show Tone Ref</span>
+                  </label>
+                  <input type="range" id="rngToneOpacity" min="0" max="1" step="0.05" value="0.45" />
+                  <span class="val-pill mono" id="lblToneOpacity">45%</span>
+                </div>
+                <div class="field-row">
+                  <label title="Fine-tune paired tone image alignment relative to primary image">Align X / Y</label>
+                  <div class="dual-inputs">
+                    <input type="number" id="numToneOffX" value="0" step="0.005" title="Tone image X offset" />
+                    <input type="number" id="numToneOffY" value="0" step="0.005" title="Tone image Y offset" />
+                  </div>
+                </div>
+                <div class="field-row">
+                  <label for="rngToneScale" title="Fine-tune paired tone image scale relative to primary image">Tone Scale</label>
+                  <input type="range" id="rngToneScale" min="0.5" max="1.5" step="0.005" value="1" />
+                  <span class="val-pill mono" id="lblToneScale">1.00x</span>
+                </div>
+              </div>
+            </div>
+
             <!-- Auto-Draw Vectorizer Box -->
             <div class="sub-box trace-box">
               <div class="sub-header-row">
@@ -1128,53 +1344,80 @@
                 <span class="badge mono" id="tracePreviewStats">Ready</span>
               </div>
 
+              <div class="trace-budget-box" id="traceBudgetBox">
+                <div class="trace-budget-row">
+                  <span class="muted-note" id="traceBudgetBreakdown">Projected sight budget</span>
+                  <span class="mono trace-budget-val" id="traceBudgetLabel">0 / 8,000</span>
+                </div>
+                <div class="meter-track">
+                  <div class="meter-fill" id="traceBudgetFill"></div>
+                </div>
+              </div>
+
               <div class="field-row">
                 <label for="selTraceMode">Mode</label>
                 <select id="selTraceMode">
+                  <option value="colorDots" selected>Color Dot Mosaic (Full-Color Image)</option>
                   <option value="centerline">Smart Line Art (Pure Centerline)</option>
                   <option value="hybrid">Line Art + Solid Fills (Smart Hybrid)</option>
                   <option value="marching">Crisp Contours (Sub-Pixel Outlines)</option>
                   <option value="canny">Illustration / Photo Edges (Canny)</option>
+                  <option value="manga">Manga Tone &amp; Hatching (Shading + Ink)</option>
                 </select>
               </div>
 
-              <div class="field-row">
+              <div class="field-row trace-outline-row">
                 <label for="rngTraceSens"
                   title="Higher detects fainter strokes, soft pencil lines, and fine details">Sensitivity</label>
                 <input type="range" id="rngTraceSens" min="5" max="99" step="1" value="72" />
                 <span class="val-pill mono" id="lblTraceSens">72%</span>
               </div>
 
-              <div class="field-row">
+              <div class="field-row trace-outline-row">
                 <label for="rngTraceContrast"
                   title="Amplifies faint lines and separates strokes from background">Contrast Boost</label>
                 <input type="range" id="rngTraceContrast" min="1" max="4" step="0.1" value="1.6" />
                 <span class="val-pill mono" id="lblTraceContrast">1.6x</span>
               </div>
 
-              <div class="field-row">
-                <label for="rngTraceRes" title="Sampling resolution (higher captures finer details)">Resolution</label>
-                <input type="range" id="rngTraceRes" min="256" max="1280" step="64" value="640" />
-                <span class="val-pill mono" id="lblTraceRes">640px</span>
+              <div class="field-row trace-mono-row">
+                <label for="selTraceResMode"
+                  title="Use custom slider, native image resolution (1x), or 2x supersampling for crisp thin lines">Detail Scale</label>
+                <select id="selTraceResMode">
+                  <option value="custom">Custom Slider (up to 2560px)</option>
+                  <option value="native">Native Image (1×, capped 2560px)</option>
+                  <option value="supersample2x">2× Supersample (crisp thin lines)</option>
+                </select>
               </div>
 
-              <div class="field-row">
+              <div class="field-row" id="traceResSliderRow">
+                <label for="rngTraceRes" title="Sampling resolution (higher captures finer details)">Resolution</label>
+                <input type="range" id="rngTraceRes" min="256" max="2560" step="64" value="960" />
+                <span class="val-pill mono" id="lblTraceRes">960px</span>
+              </div>
+
+              <div class="field-row" id="traceResAutoRow" hidden>
+                <label>Effective Grid</label>
+                <span class="val-pill mono" id="lblTraceAutoRes">Auto</span>
+              </div>
+
+              <div class="field-row trace-outline-row">
                 <label for="rngTraceSimplify"
                   title="Lower keeps every subtle curve; higher produces smoother, fewer segments">Smoothing</label>
                 <input type="range" id="rngTraceSimplify" min="0.2" max="3.5" step="0.05" value="0.65" />
                 <span class="val-pill mono" id="lblTraceSimplify">0.65px</span>
               </div>
 
-              <div class="field-row">
+              <div class="field-row trace-outline-row">
                 <label for="rngTraceMinLen"
-                  title="Filter out tiny isolated fragments shorter than this many pixels">De-Speckle</label>
+                  title="Filter out tiny isolated specks shorter than this many pixels (connected spans between junctions are kept)">De-Speckle</label>
                 <input type="range" id="rngTraceMinLen" min="1" max="16" step="1" value="3" />
                 <span class="val-pill mono" id="lblTraceMinLen">3px</span>
               </div>
 
-              <div class="field-row">
+              <div class="field-row trace-outline-row">
                 <label for="rngTraceSpur"
-                  title="Trim short whisker twigs and junction spurs up to this many pixels">Spur Trim</label>
+                  title="Trim short dead-end whisker twigs up to this many pixels without breaking connected spans">Spur Trim</label>
                 <input type="range" id="rngTraceSpur" min="0" max="12" step="1" value="3" />
                 <span class="val-pill mono" id="lblTraceSpur">3px</span>
               </div>
@@ -1196,7 +1439,197 @@
                 </select>
               </div>
 
-              <div class="field-row">
+              <!-- Manga Tone & Hatching Controls -->
+              <div class="manga-controls-box sub-box" id="traceMangaControls" hidden>
+                <div class="sub-header-row">
+                  <span class="sub-title">Manga Tone &amp; Hatching</span>
+                </div>
+
+                <div class="field-row">
+                  <label for="selMangaOutline"
+                    title="How ink outlines are extracted alongside shading (uses Primary image if paired)">Outline Pass</label>
+                  <select id="selMangaOutline">
+                    <option value="centerline">Smart Centerline Ink</option>
+                    <option value="hybrid">Hybrid Ink + Solids</option>
+                    <option value="canny">Illustration Edges (Canny)</option>
+                    <option value="none">None (Tone / Hatch Only)</option>
+                  </select>
+                </div>
+
+                <div class="field-row">
+                  <label for="selToneBands" title="Number of brightness tone levels">Tone Bands</label>
+                  <select id="selToneBands">
+                    <option value="3">3 Bands (Empty / Hatch / Solid)</option>
+                    <option value="4" selected>4 Bands (Empty / Light / Dense / Solid)</option>
+                    <option value="5">5 Bands (Empty / Light / Mid / Dense / Solid)</option>
+                  </select>
+                </div>
+
+                <div class="tone-ramp-bar" id="toneRampBar" title="Tone cutoffs from dark solid (left) to empty highlights (right)" aria-hidden="true"></div>
+
+                <div class="field-row">
+                  <label for="rngToneFlatten"
+                    title="Edge-preserving filter that flattens smooth airbrush gradients into clean cel-shaded tone regions">Gradient Flatten</label>
+                  <input type="range" id="rngToneFlatten" min="0" max="4" step="1" value="2" />
+                  <span class="val-pill mono" id="lblToneFlatten">Medium</span>
+                </div>
+
+                <div class="field-row">
+                  <label for="rngToneCurve"
+                    title="Gamma curve (&lt;1 brightens midtones, &gt;1 deepens shadows into denser hatching)">Brightness Curve</label>
+                  <input type="range" id="rngToneCurve" min="0.35" max="2.5" step="0.05" value="1.0" />
+                  <span class="val-pill mono" id="lblToneCurve">1.00γ</span>
+                </div>
+
+                <div class="field-row">
+                  <label for="rngToneThreshLight"
+                    title="Pixels brighter than this stay empty highlights (no primitives)">Highlight Cut</label>
+                  <input type="range" id="rngToneThreshLight" min="60" max="250" step="1" value="218" />
+                  <span class="val-pill mono" id="lblToneThreshLight">218</span>
+                </div>
+
+                <div class="field-row" id="toneThreshMidRow">
+                  <label for="rngToneThreshMid"
+                    title="Luminance cutoff separating light hatching from denser mid/dark hatching">Midtone Cut</label>
+                  <input type="range" id="rngToneThreshMid" min="30" max="235" step="1" value="152" />
+                  <span class="val-pill mono" id="lblToneThreshMid">152</span>
+                </div>
+
+                <div class="field-row" id="toneThreshDarkRow" hidden>
+                  <label for="rngToneThreshDark"
+                    title="Luminance cutoff separating mid hatching from dense shadow hatching">Dark Mid Cut</label>
+                  <input type="range" id="rngToneThreshDark" min="20" max="215" step="1" value="108" />
+                  <span class="val-pill mono" id="lblToneThreshDark">108</span>
+                </div>
+
+                <div class="field-row">
+                  <label for="rngToneThreshSolid"
+                    title="Pixels darker than this become solid dark fills">Solid Dark Cut</label>
+                  <input type="range" id="rngToneThreshSolid" min="0" max="180" step="1" value="58" />
+                  <span class="val-pill mono" id="lblToneThreshSolid">58</span>
+                </div>
+
+                <div class="field-row">
+                  <label for="rngToneAngle" title="Parallel hatching line angle in degrees">Hatch Angle</label>
+                  <input type="range" id="rngToneAngle" min="-90" max="90" step="5" value="45" />
+                  <span class="val-pill mono" id="lblToneAngle">45°</span>
+                </div>
+
+                <div class="field-row">
+                  <label for="rngToneSpaceLight"
+                    title="Line spacing for light tone hatching (higher uses fewer primitives)">Light Spacing</label>
+                  <input type="range" id="rngToneSpaceLight" min="2" max="18" step="0.25" value="5.5" />
+                  <span class="val-pill mono" id="lblToneSpaceLight">5.5px</span>
+                </div>
+
+                <div class="field-row" id="toneSpaceMidRow" hidden>
+                  <label for="rngToneSpaceMid"
+                    title="Line spacing for midtone hatching">Mid Spacing</label>
+                  <input type="range" id="rngToneSpaceMid" min="1.5" max="14" step="0.25" value="3.8" />
+                  <span class="val-pill mono" id="lblToneSpaceMid">3.8px</span>
+                </div>
+
+                <div class="field-row" id="toneSpaceDenseRow">
+                  <label for="rngToneSpaceDense"
+                    title="Line spacing for dense shadow hatching">Dense Spacing</label>
+                  <input type="range" id="rngToneSpaceDense" min="1.2" max="10" step="0.25" value="2.6" />
+                  <span class="val-pill mono" id="lblToneSpaceDense">2.6px</span>
+                </div>
+
+                <div class="toggle-grid">
+                  <label class="toggle-chip"
+                    title="Add perpendicular cross-hatching strokes inside dense shadow regions">
+                    <input type="checkbox" id="chkToneCrossHatch" />
+                    <span>Cross-Hatch Dense</span>
+                  </label>
+                  <label class="toggle-chip"
+                    title="Stop hatching slightly before ink outlines so linework stays crisp and readable">
+                    <input type="checkbox" id="chkToneClipOutlines" checked />
+                    <span>Clip Near Outlines</span>
+                  </label>
+                </div>
+
+                <div class="field-row" id="toneOutlineMarginRow">
+                  <label for="rngToneOutlineMargin"
+                    title="Clearance gap kept around outlines before hatching starts">Outline Gap</label>
+                  <input type="range" id="rngToneOutlineMargin" min="0.5" max="6" step="0.25" value="1.5" />
+                  <span class="val-pill mono" id="lblToneOutlineMargin">1.5px</span>
+                </div>
+
+                <div class="field-row">
+                  <label for="selToneSolidStyle"
+                    title="How the darkest tone band is filled">Solid Dark Fill</label>
+                  <select id="selToneSolidStyle">
+                    <option value="rotatedQuads" selected>Rotated Strip Quads</option>
+                    <option value="mergedRects">Merged Rectangles</option>
+                    <option value="contourQuads">Smooth Contour Quads</option>
+                    <option value="none">Hatch Only (No Solid)</option>
+                  </select>
+                </div>
+
+                <div class="field-row" id="toneSolidStripRow">
+                  <label for="rngToneSolidStrip"
+                    title="Strip thickness for rotated quads / merged rectangles">Solid Strip Size</label>
+                  <input type="range" id="rngToneSolidStrip" min="1.5" max="8" step="0.25" value="2.75" />
+                  <span class="val-pill mono" id="lblToneSolidStrip">2.75px</span>
+                </div>
+              </div>
+
+              <!-- Color Dot Mosaic Controls -->
+              <div class="color-dots-box sub-box" id="traceColorDotsControls">
+                <div class="sub-header-row">
+                  <span class="sub-title">Color Dot Mosaic (WT &quot;┒&quot;)</span>
+                  <span class="badge mono" id="lblColorDotsStatus">Ready</span>
+                </div>
+
+                <div class="field-row">
+                  <label for="rngColorDotCount"
+                    title="Total colored circle dots budgeted (War Thunder limit is 8,000)">Dot Budget</label>
+                  <input type="range" id="rngColorDotCount" min="100" max="8000" step="50" value="4000" />
+                  <span class="val-pill mono" id="lblColorDotCount">4000 dots</span>
+                </div>
+
+                <div class="field-row">
+                  <label for="rngColorDotDetail"
+                    title="Higher weight allocates more fine dots along crisp edges and high-gradient contours">Contour Weight</label>
+                  <input type="range" id="rngColorDotDetail" min="0.1" max="3.0" step="0.1" value="1.5" />
+                  <span class="val-pill mono" id="lblColorDotDetail">1.5x</span>
+                </div>
+
+                <div class="field-row">
+                  <label for="selColorDotRes"
+                    title="Sampling canvas resolution for mosaic optimization">Sampling Grid</label>
+                  <select id="selColorDotRes">
+                    <option value="320">Draft (320px)</option>
+                    <option value="480">Standard (480px)</option>
+                    <option value="640" selected>Ultra (640px)</option>
+                  </select>
+                </div>
+
+                <div class="toggle-grid">
+                  <label class="toggle-chip" title="Keep circle dots strictly inside reference image bounds">
+                    <input type="checkbox" id="chkColorDotClamp" checked />
+                    <span>Keep Inside Frame</span>
+                  </label>
+                  <label class="toggle-chip" title="Preserve transparent PNG cutouts and mask silhouette edges">
+                    <input type="checkbox" id="chkColorDotAlpha" checked />
+                    <span>Mask Transparency</span>
+                  </label>
+                </div>
+
+                <div class="field-row" id="colorDotsProgressRow" hidden>
+                  <div class="color-dots-progress-track">
+                    <div class="color-dots-progress-fill" id="colorDotsProgressFill"></div>
+                  </div>
+                  <span class="val-pill mono" id="lblColorDotsPct">0%</span>
+                </div>
+
+                <div class="btn-row">
+                  <button type="button" id="btnColorDotsRun" class="btn btn-xs btn-secondary flex-1">Build Mosaic</button>
+                </div>
+              </div>
+
+              <div class="field-row trace-outline-row">
                 <label for="selTraceOutput">Stroke Type</label>
                 <select id="selTraceOutput">
                   <option value="lines">Standard Lines (drawLines)</option>
@@ -1205,13 +1638,14 @@
                 </select>
               </div>
 
-              <div class="field-row">
+              <div class="field-row trace-mono-row">
                 <label for="selTracePreviewStyle"
                   title="How Live Preview overlays detected vectors and the detected ink mask">Preview</label>
                 <select id="selTracePreviewStyle">
                   <option value="cyan">Cyan Vector Overlay</option>
                   <option value="contrast">High-Contrast Vectors</option>
                   <option value="mask">Ink Mask + Vectors</option>
+                  <option value="ingame">In-Game Sight (True Reticle)</option>
                 </select>
               </div>
 
@@ -1243,14 +1677,19 @@
                   <input type="checkbox" id="chkTraceReplace" checked />
                   <span>Replace Last</span>
                 </label>
-                <label class="toggle-chip"
+                <label class="toggle-chip trace-mono-chip"
                   title="Invert image brightness (use for white or light lines on a dark background)">
                   <input type="checkbox" id="chkTraceInvert" />
                   <span>Invert B/W</span>
                 </label>
-                <label class="toggle-chip" title="Bridge small 1–3px breaks between nearby stroke endpoints">
+                <label class="toggle-chip trace-mono-chip" title="Bridge small 1–3px breaks between nearby stroke endpoints">
                   <input type="checkbox" id="chkTraceWeldGaps" />
                   <span>Bridge Gaps</span>
+                </label>
+                <label class="toggle-chip trace-mono-chip"
+                  title="Render preview lines using approximated in-game War Thunder thickness (scaled by lineSizeMult) instead of fixed 1.25px">
+                  <input type="checkbox" id="chkTraceTrueWidth" />
+                  <span>True Line Width</span>
                 </label>
               </div>
 
@@ -1333,6 +1772,12 @@
                   <button id="btnBaseFlipV" class="btn btn-xs btn-ghost">Flip V</button>
                   <button id="btnBaseCenter" class="btn btn-xs btn-ghost">Center</button>
                   <button id="btnClearBase" class="btn btn-xs btn-danger">Clear</button>
+                </div>
+                <div class="btn-row">
+                  <button id="btnGenSplitAxisH" class="btn btn-xs btn-secondary"
+                    title="Generate horizontal crosshair axis lines split cleanly around existing artwork">Split H-Axis</button>
+                  <button id="btnGenSplitAxisV" class="btn btn-xs btn-secondary"
+                    title="Generate vertical crosshair axis lines split cleanly around existing artwork">Split V-Axis</button>
                 </div>
               </div>
             </div>
@@ -1438,6 +1883,12 @@
                 <button id="btnSelMirrorY" class="btn btn-xs btn-secondary"
                   title="Clone selection mirrored across Y=0">Mirror Copy Y</button>
               </div>
+              <div class="btn-row">
+                <button id="btnSelTransferX" class="btn btn-xs btn-ghost"
+                  title="Shift selection across X=0 to the opposite side without flipping">Transfer X</button>
+                <button id="btnSelTransferY" class="btn btn-xs btn-ghost"
+                  title="Shift selection across Y=0 to the opposite side without flipping">Transfer Y</button>
+              </div>
               <div class="field-row field-row-checks">
                 <label title="Moves vertically with ballistic range injection (move:b=true)"><input type="checkbox"
                     id="chkSelMove" /> <span>move:b</span></label>
@@ -1542,6 +1993,27 @@
                     title="Convert selected thin lines into miter-joined filled quads">Lines to Quads</button>
                   <button id="btnQuadsToLines" class="btn btn-xs btn-secondary"
                     title="Convert selected filled quads into wireframe outline lines">Quads to Lines</button>
+                </div>
+              </div>
+
+              <div class="sub-box" id="selTextStyleBox" hidden>
+                <div class="sub-title">Text RGBA &amp; Draw Order</div>
+                <div class="field-row">
+                  <label>RGBA</label>
+                  <input type="color" id="colSelTextColor" value="#34d399" title="Set custom RGBA color for selected texts" />
+                  <input type="range" id="rngSelTextAlpha" min="10" max="255" step="1" value="255" />
+                  <span class="val-pill mono" id="lblSelTextAlpha">100%</span>
+                </div>
+                <div class="btn-row">
+                  <button id="btnSelTextColorApply" class="btn btn-xs btn-secondary flex-1">Set RGBA</button>
+                  <button id="btnSelTextColorClear" class="btn btn-xs btn-ghost"
+                    title="Clear custom color so text inherits optic mode color">Reset</button>
+                </div>
+                <div class="btn-row">
+                  <button id="btnSelTextFront" class="btn btn-xs btn-ghost" title="Move selected texts to top draw order">Top</button>
+                  <button id="btnSelTextForward" class="btn btn-xs btn-ghost" title="Raise selected texts forward">Raise</button>
+                  <button id="btnSelTextBackward" class="btn btn-xs btn-ghost" title="Lower selected texts backward">Lower</button>
+                  <button id="btnSelTextBack" class="btn btn-xs btn-ghost" title="Move selected texts to base draw order">Base</button>
                 </div>
               </div>
 
@@ -1671,10 +2143,10 @@
           <strong id="codeModalTitle" class="title-3">Raw War Thunder .blk Source</strong>
           <span class="mono muted-note" id="codeStats"></span>
         </div>
-        <div class="topbar-group">
+        <div class="modal-header-actions">
           <select id="selRawModalTarget" title="Inspect either the Reticle file or the HUD Preset file">
-            <option value="sight">Reticle (_reticle.blk — all_tanks / &lt;tank&gt;)</option>
-            <option value="hud_preset">HUD Preset (_preset.blk — tank_sight_presets)</option>
+            <option value="sight">Reticle (_reticle.blk, all_tanks / &lt;tank&gt;)</option>
+            <option value="hud_preset">HUD Preset (_preset.blk, tank_sight_presets)</option>
           </select>
           <button id="btnCloseModal" class="btn btn-icon" title="Close" aria-label="Close modal">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"
@@ -1702,7 +2174,7 @@
     <div class="modal-dialog modal-dialog-guide">
       <div class="modal-header">
         <div class="modal-title">
-          <strong id="guideModalTitle" class="title-3">WT Reticle Studio — Quick Guide &amp; War Thunder Setup</strong>
+          <strong id="guideModalTitle" class="title-3">WT Reticle Studio: Quick Guide &amp; War Thunder Setup</strong>
           <span class="mono muted-note">Read README.md for full documentation</span>
         </div>
         <button id="btnCloseGuide" class="btn btn-icon" title="Close" aria-label="Close guide">
@@ -1775,7 +2247,14 @@
             Ink</strong> for tapered calligraphic ribbons, toggle <strong>Crop Trace Area</strong> to isolate part of an
             image, and switch <strong>Preview</strong> to <strong>Ink Mask + Vectors</strong> to fine-tune
             <strong>Sensitivity</strong> and <strong>Spur Trim</strong> before clicking <strong>Auto-Draw to
-            Reticle</strong>.
+            Reticle</strong>. Use <strong>Color Dot Mosaic</strong> mode to render full-color images using War
+            Thunder's per-text <code>color:c</code> &amp; <code>┒</code> circle glyph engine.
+          </p>
+          <p class="guide-note">
+            <strong>New Tools:</strong> Press <code>F</code> for <strong>Region Shade &amp; Fill</strong> (Auto-Flood Region or
+            Custom Polygon), toggle <strong>Precision Slice</strong> on the Eraser (<code>E</code>) to slice geometry cleanly,
+            switch <strong>Select (V)</strong> to <strong>Freehand Lasso</strong>, tilt the view with <code>[</code> / <code>]</code>, or
+            <code>Shift+Click</code> <strong>PNG</strong> for a 4K (3840x2160) render.
           </p>
         </section>
 
@@ -1895,6 +2374,7 @@
 
       appendScript('presets.js');
       appendScript('blk-parser.js');
+      appendScript('color-dots-engine.js');
 
       function bootApp() {
         if (appAppended) return;
