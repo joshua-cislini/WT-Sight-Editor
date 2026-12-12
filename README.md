@@ -1,4 +1,4 @@
-[![Image preview](https://cdn-live.warthunder.com/uploads/da/29/96/3aed6ab6e288b345016bcbbf3c558a93f6_mq/WhatsApp+Image+2026-11-21+at+23.00.38.jpg "Drawing by @2079qeqeYour")](https://live.warthunder.com/post/1196320/en/)
+[![Image preview](https://cdn-live.warthunder.com/uploads/2a/25/71/7dc7a3524f52ae7f1d1bc0a7d31f9e0610_mq/preview.jpg "Drawing by @kiyasha81")](https://live.warthunder.com/post/1199094/en/)
 
 # WT Reticle Studio: War Thunder `.blk` Custom Sight & Art Editor
 
