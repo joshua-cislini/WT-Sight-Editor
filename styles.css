@@ -2421,6 +2421,10 @@ input[type="color"]:hover {
   transition: opacity var(--dur-med) var(--ease);
 }
 
+.modal-backdrop-elevated {
+  z-index: 55;
+}
+
 @starting-style {
   .modal-backdrop {
     opacity: 0;
@@ -2499,7 +2503,8 @@ input[type="color"]:hover {
 
 #btnCloseModal,
 #btnCloseGuide,
-#btnCloseAdvisory {
+#btnCloseAdvisory,
+#btnCloseUndrawnModal {
   flex-shrink: 0;
 }
 
@@ -2515,6 +2520,37 @@ input[type="color"]:hover {
   min-height: 0;
   padding: var(--space-200) var(--space-300);
   display: flex;
+}
+
+.modal-body-code {
+  flex-direction: column;
+  gap: var(--space-150);
+}
+
+.modal-body-code #rawBlkTextarea {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
+.raw-code-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-150);
+  padding: var(--space-100) var(--space-150);
+  font-size: 13px;
+  line-height: 18px;
+  flex-shrink: 0;
+}
+
+.raw-code-warning-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.raw-code-warning .btn {
+  flex-shrink: 0;
 }
 
 .modal-body-scroll {
@@ -2768,6 +2804,13 @@ input[type="color"]:hover {
 .advisory-modal-footer {
   flex-wrap: wrap;
   gap: var(--space-100);
+}
+
+.undrawn-modal-note {
+  margin: var(--space-0);
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
 }
 
 /* -------------------------------------------------------------------------

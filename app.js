@@ -126,6 +126,7 @@
     refImage: {
       img: null,
       name: '',
+      loadId: 0,
       visible: true,
       editOnCanvas: false,
       opacity: 0.45,
@@ -138,6 +139,7 @@
     toneImage: {
       img: null,
       name: '',
+      loadId: 0,
       visible: false,
       opacity: 0.45,
       offsetX: 0,
@@ -181,6 +183,9 @@
     eyedropper: null,
     autosaveTimer: 0,
     lastTraceIds: new Set(),
+    nextRefImageId: 0,
+    drawnImageIds: new Set(),
+    lastTraceSourceIds: new Set(),
     optimizerBaseline: null,
     selOptimizerBaseline: null,
 
@@ -1595,6 +1600,7 @@
     const total = d.lines.length + d.quads.length + d.circles.length + d.texts.length;
     const maxHist = total > 15000 ? 15 : (total > 5000 ? 25 : MAX_HISTORY);
     const snap = cloneDocDrawState(d);
+    snap.drawnImageIds = new Set(state.drawnImageIds);
     if (state.historyIndex < state.history.length - 1) {
       state.history = state.history.slice(0, state.historyIndex + 1);
     }
@@ -1619,7 +1625,9 @@
 
   function resetHistory() {
     invalidateDocCaches();
-    state.history = [cloneDocDrawState(state.doc)];
+    const snap = cloneDocDrawState(state.doc);
+    snap.drawnImageIds = new Set(state.drawnImageIds);
+    state.history = [snap];
     state.historyIndex = 0;
     state.optimizerBaseline = null;
     state.selOptimizerBaseline = null;
@@ -1644,6 +1652,7 @@
     state.doc.header = cloned.header;
     state.doc.modifiedHeaderKeys = cloned.modifiedHeaderKeys;
     state.doc.hasSynthesizedStatic = !!cloned.hasSynthesizedStatic;
+    state.drawnImageIds = new Set(snap.drawnImageIds || []);
     state.optimizerBaseline = null;
     state.selOptimizerBaseline = null;
     if ($('btnUndoOptimize')) $('btnUndoOptimize').disabled = true;
@@ -12518,7 +12527,7 @@
 
   async function commitAutoTraceToDocument() {
     const activeImg = getActiveRefImage();
-    if (!activeImg) return;
+    if (!activeImg) return false;
     const activeName = state.refImage.name || state.toneImage.name || 'Reference Image';
     const traceMode = $('selTraceMode')?.value || 'centerline';
 
@@ -12552,7 +12561,7 @@
       let dots = mapColorDotsToWorldPreview(slicedNorm);
       if (dots.length === 0) {
         showToast('No mosaic dots generated. Click Build Mosaic or check Mask Transparency', 'warn');
-        return;
+        return false;
       }
 
       const replacePrev = $('chkTraceReplace').checked && state.lastTraceIds.size > 0;
@@ -12577,7 +12586,7 @@
         });
         if (choice === 'cancel') {
           showToast('Color Dot Mosaic import canceled', 'warn');
-          return;
+          return false;
         }
         if (choice === 'chop') {
           dots = dots.slice(0, budget);
@@ -12623,6 +12632,14 @@
       }
 
       state.lastTraceIds = newBatchIds;
+      const sourceIds = new Set();
+      if (state.refImage.img && state.refImage.loadId) sourceIds.add(state.refImage.loadId);
+      else if (state.toneImage.img && state.toneImage.loadId) sourceIds.add(state.toneImage.loadId);
+      if (replacePrev) {
+        for (const prevId of state.lastTraceSourceIds) state.drawnImageIds.delete(prevId);
+      }
+      for (const sid of sourceIds) state.drawnImageIds.add(sid);
+      state.lastTraceSourceIds = sourceIds;
       $('btnUndoTrace').disabled = false;
       $('chkTraceLivePreview').checked = false;
       state.tracePreview.texts = [];
@@ -12631,7 +12648,7 @@
       updateSelectionUI();
       requestRender();
       showToast(`Committed ${dots.length} Color Dots into ${targetLayer === 'base' ? 'Base' : 'Drawn'} layer`);
-      return;
+      return true;
     }
 
     showTaskProgress('Auto-Drawing Image...', activeName, 15);
@@ -12640,7 +12657,7 @@
       let res = computeImageVectorTrace();
       if (res.lines.length === 0 && res.quads.length === 0) {
         showToast('No strokes detected. Try raising Sensitivity or toggling Invert B/W', 'warn');
-        return;
+        return false;
       }
 
       const replacePrev = $('chkTraceReplace').checked && state.lastTraceIds.size > 0;
@@ -12670,7 +12687,7 @@
         });
         if (choice === 'cancel') {
           showToast('Auto-Draw canceled', 'warn');
-          return;
+          return false;
         }
         if (choice === 'autofit') {
           const origSimp = parseFloat($('rngTraceSimplify').value) || 0.65;
@@ -12771,12 +12788,33 @@
 
       updateTaskProgress('Done', 100);
       state.lastTraceIds = newBatchIds;
+      const sourceIds = new Set();
+      if (traceMode === 'manga') {
+        const mangaOutlineOpt = $('selMangaOutline')?.value || 'centerline';
+        if (mangaOutlineOpt !== 'none' && state.refImage.img && state.refImage.loadId) {
+          sourceIds.add(state.refImage.loadId);
+        }
+        if (state.toneImage.img && state.toneImage.loadId) {
+          sourceIds.add(state.toneImage.loadId);
+        } else if (state.refImage.img && state.refImage.loadId) {
+          sourceIds.add(state.refImage.loadId);
+        }
+      } else {
+        if (state.refImage.img && state.refImage.loadId) sourceIds.add(state.refImage.loadId);
+        else if (state.toneImage.img && state.toneImage.loadId) sourceIds.add(state.toneImage.loadId);
+      }
+      if (replacePrev) {
+        for (const prevId of state.lastTraceSourceIds) state.drawnImageIds.delete(prevId);
+      }
+      for (const sid of sourceIds) state.drawnImageIds.add(sid);
+      state.lastTraceSourceIds = sourceIds;
       $('btnUndoTrace').disabled = false;
       $('chkTraceLivePreview').checked = false;
       pushHistory();
       updateSelectionUI();
       requestRender();
       showToast(`Auto-drew ${res.lines.length} lines${res.quads.length ? ` & ${res.quads.length} quads` : ''} into ${targetLayer === 'base' ? 'Base' : 'Drawn'} layer`);
+      return true;
     } finally {
       hideTaskProgress();
     }
@@ -12790,6 +12828,8 @@
     state.doc.texts = state.doc.texts.filter((t) => !state.lastTraceIds.has(t.id));
     for (const id of state.lastTraceIds) state.selection.delete(id);
     state.lastTraceIds.clear();
+    for (const sid of state.lastTraceSourceIds) state.drawnImageIds.delete(sid);
+    state.lastTraceSourceIds.clear();
     $('btnUndoTrace').disabled = true;
     pushHistory();
     updateSelectionUI();
@@ -13412,6 +13452,7 @@
           img.onload = () => {
             state.refImage.img = img;
             state.refImage.name = fileName;
+            state.refImage.loadId = ++state.nextRefImageId;
             state.refImage.visible = true;
             $('chkRefVis').checked = true;
             $('btnRefClear').disabled = false;
@@ -13747,6 +13788,7 @@
     img.onload = () => {
       state.refImage.img = img;
       state.refImage.name = 'Sample_Lineart.png';
+      state.refImage.loadId = ++state.nextRefImageId;
       state.refImage.visible = true;
       state.traceCrop = { active: false, editing: false, x0: 0, y0: 0, x1: 1, y1: 1 };
       if ($('chkTraceCropMode')) $('chkTraceCropMode').checked = false;
@@ -13958,6 +14000,8 @@
         state.fileName = name;
         state.selection.clear();
         state.lastTraceIds.clear();
+        state.drawnImageIds.clear();
+        state.lastTraceSourceIds.clear();
         state.hudBackdrop.customName = '';
         state.hudBackdrop.customText = '';
         state.hudBackdrop.doc = null;
@@ -14019,6 +14063,7 @@
         hideTaskProgress();
         state.refImage.img = img;
         state.refImage.name = file.name;
+        state.refImage.loadId = ++state.nextRefImageId;
         state.refImage.visible = true;
         state.traceCrop = { active: false, editing: false, x0: 0, y0: 0, x1: 1, y1: 1 };
         if ($('chkTraceCropMode')) $('chkTraceCropMode').checked = false;
@@ -14085,6 +14130,7 @@
         hideTaskProgress();
         state.toneImage.img = img;
         state.toneImage.name = file.name;
+        state.toneImage.loadId = ++state.nextRefImageId;
         state.toneImage.visible = !state.refImage.img;
         if ($('selTraceMode') && $('selTraceMode').value !== 'manga') {
           $('selTraceMode').value = 'manga';
@@ -14110,6 +14156,8 @@
     state.refImage.name = state.toneImage.name;
     state.toneImage.img = prevImg;
     state.toneImage.name = prevName;
+    state.refImage.loadId = state.refImage.img ? ++state.nextRefImageId : 0;
+    state.toneImage.loadId = state.toneImage.img ? ++state.nextRefImageId : 0;
     if (state.refImage.img) state.refImage.visible = true;
     syncToneImageUI();
     scheduleLiveTracePreview();
@@ -14167,8 +14215,165 @@
     }
   }
 
+  function getUndrawnLoadedImages() {
+    const undrawn = [];
+    if (state.refImage.img && !state.drawnImageIds.has(state.refImage.loadId)) {
+      undrawn.push({
+        slot: 'primary',
+        role: 'Primary Reference Image',
+        name: state.refImage.name || 'Reference Image'
+      });
+    }
+    if (state.toneImage.img && !state.drawnImageIds.has(state.toneImage.loadId)) {
+      undrawn.push({
+        slot: 'tone',
+        role: 'Paired Tone Image',
+        name: state.toneImage.name || 'Tone Image'
+      });
+    }
+    return undrawn;
+  }
+
+  function askUndrawnImagesWarning(undrawnImages, actionVerb = 'Save') {
+    const modal = $('undrawnImageModal');
+    if (!modal || !modal.hidden) return Promise.resolve('cancel');
+
+    const progressOverlay = $('taskProgressOverlay');
+    const wasProgressVisible = progressOverlay && !progressOverlay.hidden;
+    if (wasProgressVisible) progressOverlay.hidden = true;
+
+    const plural = undrawnImages.length > 1;
+    $('undrawnImageModalTitle').textContent = plural
+      ? 'Loaded Images Not Drawn Yet'
+      : 'Reference Image Not Drawn Yet';
+    $('undrawnImageModalSubtitle').textContent = 'Preview overlay is not exported in .blk files';
+    $('undrawnImageModalDesc').textContent =
+      `You have ${plural ? `${undrawnImages.length} loaded images` : 'a loaded image'} that ${plural ? 'have' : 'has'} not been auto-drawn onto the reticle yet. If you ${actionVerb.toLowerCase()} now, the image preview will not appear in the exported .blk file.`;
+
+    const traceMode = $('selTraceMode')?.value || 'centerline';
+    const toneOnlyInNonManga =
+      undrawnImages.length === 1 &&
+      undrawnImages[0].slot === 'tone' &&
+      !!state.refImage.img &&
+      traceMode !== 'manga';
+
+    const listEl = $('undrawnImageList');
+    listEl.innerHTML = '';
+    for (const item of undrawnImages) {
+      const li = document.createElement('li');
+      const suffix = toneOnlyInNonManga
+        ? ' (switch Auto-Draw Mode to Manga Tone & Hatching to draw)'
+        : '';
+      li.textContent = `${item.role}: ${item.name}${suffix}`;
+      listEl.appendChild(li);
+    }
+
+    const btnCancel = $('btnUndrawnCancel');
+    const btnClose = $('btnCloseUndrawnModal');
+    const btnContinue = $('btnUndrawnContinue');
+    const btnAutoDraw = $('btnUndrawnAutoDraw');
+
+    btnContinue.textContent = `${actionVerb} Anyway`;
+    btnAutoDraw.textContent = `Auto-Draw & ${actionVerb}`;
+    btnAutoDraw.hidden = toneOnlyInNonManga;
+
+    const prevFocus = document.activeElement;
+    modal.hidden = false;
+    (btnAutoDraw.hidden ? btnContinue : btnAutoDraw).focus();
+
+    return new Promise((resolve) => {
+      function cleanup(choice) {
+        btnCancel.removeEventListener('click', onCancel);
+        btnClose.removeEventListener('click', onCancel);
+        btnContinue.removeEventListener('click', onContinue);
+        btnAutoDraw.removeEventListener('click', onAutoDraw);
+        modal.removeEventListener('click', onBackdrop);
+        modal.removeEventListener('keydown', onKeyDown);
+        modal.hidden = true;
+        if (wasProgressVisible && choice !== 'cancel') {
+          progressOverlay.hidden = false;
+        }
+        if (prevFocus && typeof prevFocus.focus === 'function' && prevFocus.isConnected) {
+          prevFocus.focus();
+        }
+        resolve(choice);
+      }
+      function onCancel() { cleanup('cancel'); }
+      function onContinue() { cleanup('continue'); }
+      function onAutoDraw() { cleanup('autodraw'); }
+      function onBackdrop(e) {
+        if (e.target === modal) cleanup('cancel');
+      }
+      function onKeyDown(e) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          cleanup('cancel');
+        }
+      }
+
+      btnCancel.addEventListener('click', onCancel);
+      btnClose.addEventListener('click', onCancel);
+      btnContinue.addEventListener('click', onContinue);
+      btnAutoDraw.addEventListener('click', onAutoDraw);
+      modal.addEventListener('click', onBackdrop);
+      modal.addEventListener('keydown', onKeyDown);
+    });
+  }
+
+  async function confirmUndrawnImagesBeforeAction(actionVerb = 'Save') {
+    const undrawn = getUndrawnLoadedImages();
+    if (undrawn.length === 0) return { proceed: true, autoDrew: false };
+    const choice = await askUndrawnImagesWarning(undrawn, actionVerb);
+    if (choice === 'cancel') return { proceed: false, autoDrew: false };
+    if (choice === 'continue') return { proceed: true, autoDrew: false };
+    if (choice === 'autodraw') {
+      const committed = await commitAutoTraceToDocument();
+      if (!committed) return { proceed: false, autoDrew: false };
+      return { proceed: true, autoDrew: true };
+    }
+    return { proceed: false, autoDrew: false };
+  }
+
+  function refreshRawCodeModal() {
+    const targetFmt = $('selRawModalTarget')?.value || 'sight';
+    const names = getExportFileNames(state.fileName);
+    const totalPrimitives = state.doc.lines.length + state.doc.quads.length + state.doc.circles.length + state.doc.texts.length;
+    const linkedCrosshair = totalPrimitives > 0 ? names.reticleStem : (state.doc.header.crosshairPreset || names.reticleStem);
+    const text = BlkParser.serialize(state.doc, {
+      forceFormat: targetFmt === 'hud_preset' ? 'hud_preset' : 'sight',
+      linkedReticleName: targetFmt === 'hud_preset' ? linkedCrosshair : undefined,
+      excludeBaseLayer: !state.options.exportBase
+    });
+    $('rawBlkTextarea').value = text;
+    const lineCount = text.split('\n').length;
+    const fileLabel = targetFmt === 'hud_preset'
+      ? `${names.presetFile} (tank_sight_presets)`
+      : `${names.reticleFile} (all_tanks / <tank-ID>)`;
+    $('codeStats').textContent = `${fileLabel}: ${lineCount} lines, ${(text.length / 1024).toFixed(1)} KB`;
+
+    const warnEl = $('rawCodeUndrawnWarn');
+    const warnText = $('rawCodeUndrawnWarnText');
+    if (warnEl && warnText) {
+      const undrawn = getUndrawnLoadedImages();
+      const showWarn = targetFmt !== 'hud_preset' && undrawn.length > 0;
+      warnEl.hidden = !showWarn;
+      if (showWarn) {
+        const namesList = undrawn.map((u) => u.name).join(', ');
+        warnText.textContent = `Not yet drawn to reticle: ${namesList}. The canvas preview is not included in this .blk file until you press Auto-Draw to Reticle.`;
+      }
+    }
+  }
+
   async function saveBlkFile(forceMode = null) {
     const explicitMode = typeof forceMode === 'string' ? forceMode : null;
+    if (explicitMode !== 'hud_preset') {
+      const check = await confirmUndrawnImagesBeforeAction('Save');
+      if (!check.proceed) return;
+      if (check.autoDrew && $('codeModal') && !$('codeModal').hidden) {
+        refreshRawCodeModal();
+      }
+    }
     const d = state.doc;
     const hasReticle = docHasReticleThings(d);
     const hasHud = docHasActiveHudSettings(d);
@@ -14364,7 +14569,10 @@
     return new Blob([...localParts, ...centralParts, eocd], { type: 'application/zip' });
   }
 
-  function saveZipBundle() {
+  async function saveZipBundle() {
+    const check = await confirmUndrawnImagesBeforeAction('Export');
+    if (!check.proceed) return;
+
     const d = state.doc;
     const hasReticle = docHasReticleThings(d);
     const hasHud = docHasActiveHudSettings(d);
@@ -14553,6 +14761,8 @@
       invalidateDocCaches();
       state.selection.clear();
       state.lastTraceIds.clear();
+      state.drawnImageIds.clear();
+      state.lastTraceSourceIds.clear();
       $('activeFileName').textContent = state.fileName;
       syncHeaderUIFromDoc();
       syncRadialPanelUIFromDoc();
@@ -15184,6 +15394,8 @@
       invalidateDocCaches();
       state.selection.clear();
       state.lastTraceIds.clear();
+      state.drawnImageIds.clear();
+      state.lastTraceSourceIds.clear();
 
       state.options.showTicks = false;
       state.options.showHudOverlay = false;
@@ -15554,6 +15766,7 @@
     $('btnRefClear').addEventListener('click', () => {
       state.refImage.img = null;
       state.refImage.name = '';
+      state.refImage.loadId = 0;
       resetColorDotsRun();
       if (!getActiveRefImage()) {
         state.traceCrop = { active: false, editing: false, x0: 0, y0: 0, x1: 1, y1: 1 };
@@ -15584,6 +15797,7 @@
     $('btnToneClear')?.addEventListener('click', () => {
       state.toneImage.img = null;
       state.toneImage.name = '';
+      state.toneImage.loadId = 0;
       state.toneImage.visible = false;
       state.toneImage.offsetX = 0;
       state.toneImage.offsetY = 0;
@@ -16509,31 +16723,22 @@
     $('btnGenSplitAxisV')?.addEventListener('click', () => generateSplitAxis('v'));
 
     // Raw .blk Modal
-    function refreshRawCodeModal() {
-      const targetFmt = $('selRawModalTarget')?.value || 'sight';
-      const names = getExportFileNames(state.fileName);
-      const totalPrimitives = state.doc.lines.length + state.doc.quads.length + state.doc.circles.length + state.doc.texts.length;
-      const linkedCrosshair = totalPrimitives > 0 ? names.reticleStem : (state.doc.header.crosshairPreset || names.reticleStem);
-      const text = BlkParser.serialize(state.doc, {
-        forceFormat: targetFmt === 'hud_preset' ? 'hud_preset' : 'sight',
-        linkedReticleName: targetFmt === 'hud_preset' ? linkedCrosshair : undefined,
-        excludeBaseLayer: !state.options.exportBase
-      });
-      $('rawBlkTextarea').value = text;
-      const lineCount = text.split('\n').length;
-      const fileLabel = targetFmt === 'hud_preset'
-        ? `${names.presetFile} (tank_sight_presets)`
-        : `${names.reticleFile} (all_tanks / <tank-ID>)`;
-      $('codeStats').textContent = `${fileLabel}: ${lineCount} lines, ${(text.length / 1024).toFixed(1)} KB`;
-    }
+    let suppressRawCopyWarn = false;
 
     $('btnViewCode').addEventListener('click', () => {
       const totalPrimitives = state.doc.lines.length + state.doc.quads.length + state.doc.circles.length + state.doc.texts.length;
       if ($('selRawModalTarget')) {
-        $('selRawModalTarget').value = (state.doc.docType === 'hud_preset' && totalPrimitives === 0) ? 'hud_preset' : 'sight';
+        $('selRawModalTarget').value =
+          (state.doc.docType === 'hud_preset' && totalPrimitives === 0 && getUndrawnLoadedImages().length === 0)
+            ? 'hud_preset'
+            : 'sight';
       }
       refreshRawCodeModal();
       $('codeModal').hidden = false;
+    });
+    $('btnRawCodeAutoDraw')?.addEventListener('click', async () => {
+      const committed = await commitAutoTraceToDocument();
+      if (committed) refreshRawCodeModal();
     });
     $('selRawModalTarget')?.addEventListener('change', refreshRawCodeModal);
     $('btnCloseModal').addEventListener('click', () => { $('codeModal').hidden = true; });
@@ -16541,17 +16746,48 @@
       if (e.target === $('codeModal')) $('codeModal').hidden = true;
     });
     $('btnCopyBlk').addEventListener('click', async () => {
+      const targetFmt = $('selRawModalTarget')?.value || 'sight';
+      if (targetFmt !== 'hud_preset') {
+        const check = await confirmUndrawnImagesBeforeAction('Copy');
+        if (!check.proceed) return;
+        if (check.autoDrew) refreshRawCodeModal();
+      }
       try {
         await navigator.clipboard.writeText($('rawBlkTextarea').value);
         showToast('Copied .blk source to clipboard');
       } catch {
+        $('rawBlkTextarea').focus();
         $('rawBlkTextarea').select();
-        document.execCommand('copy');
-        showToast('Copied .blk source to clipboard');
+        let ok = false;
+        suppressRawCopyWarn = true;
+        try {
+          ok = document.execCommand('copy');
+        } catch {
+          ok = false;
+        } finally {
+          suppressRawCopyWarn = false;
+        }
+        if (ok) {
+          showToast('Copied .blk source to clipboard');
+        } else {
+          showToast('Auto-draw complete. Click "Copy to Clipboard" again (or press Ctrl+C) to copy.', 'warn');
+        }
       }
     });
-    $('btnModalDownload').addEventListener('click', () => {
+    $('rawBlkTextarea')?.addEventListener('copy', () => {
+      if (suppressRawCopyWarn) return;
       const targetFmt = $('selRawModalTarget')?.value || 'sight';
+      if (targetFmt !== 'hud_preset' && getUndrawnLoadedImages().length > 0) {
+        showToast('Heads up: loaded reference image(s) have not been Auto-Drawn to the reticle yet.', 'warn');
+      }
+    });
+    $('btnModalDownload').addEventListener('click', async () => {
+      const targetFmt = $('selRawModalTarget')?.value || 'sight';
+      if (targetFmt !== 'hud_preset') {
+        const check = await confirmUndrawnImagesBeforeAction('Download');
+        if (!check.proceed) return;
+        if (check.autoDrew) refreshRawCodeModal();
+      }
       const names = getExportFileNames(state.fileName);
       const outName = targetFmt === 'hud_preset' ? names.presetFile : names.reticleFile;
       downloadTextFile(outName, $('rawBlkTextarea').value);
@@ -17729,6 +17965,9 @@
       state.doc = BlkParser.createEmptyHudPresetDoc(tmpl);
       invalidateDocCaches();
       state.selection.clear();
+      state.lastTraceIds.clear();
+      state.drawnImageIds.clear();
+      state.lastTraceSourceIds.clear();
       state.hudBackdrop.customName = '';
       state.hudBackdrop.customText = '';
       state.hudBackdrop.doc = null;
@@ -18204,6 +18443,10 @@
         state.eyedropper = null;
         canvas.classList.remove('eyedropper-active');
         showToast('Eyedropper canceled');
+        return;
+      }
+      if ($('undrawnImageModal') && !$('undrawnImageModal').hidden) {
+        $('btnUndrawnCancel')?.click();
         return;
       }
       if ($('importAdvisoryModal') && !$('importAdvisoryModal').hidden) {
