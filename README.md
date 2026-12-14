@@ -453,6 +453,22 @@ War Thunder separates **Reticles** (the drawn vector lines, circles, quads, and 
 
 ## 9. Troubleshooting
 
+- **My image quality looks fine in the editor, but much worse in War Thunder (blurry, gaps, or distorted)**:
+  - **Set War Thunder's Reticle Font Size to `Small text` (or turn Reticle Parameters `Off`)**:
+    1. In War Thunder, open **Options → Main Parameters → Ground Vehicle Battle Settings → Sight Settings**.
+    2. Select your sight under **Reticle**.
+    3. Expand **Reticle Parameters** on the left panel.
+    4. Set the first dropdown to **On**, keep line thickness on **default**, and set the text size dropdown to **Small text** instead of Medium or Large *(or set **Reticle Parameters** to **Off** so War Thunder uses the `.blk` file's built-in `fontSizeMult`)*.
+    5. Save your preset and test in Test Drive.
+    - *Why:* **Color Dot Mosaic** uses calibrated `drawTexts` (`┒`) glyphs, so Medium/Large font size overrides inflate dots into blurry overlapping blobs (while wrong scaling shrinks them into gaps).
+  - **Check Upscaling & Anti-Aliasing (TAA / DLSS / FSR / XeSS)**:
+    - Under **Options → Graphics**, temporal anti-aliasing and upscalers can blur or smear thin custom sight lines and tiny mosaic glyphs. Test at native resolution with upscaling off (or TAA off / FXAA) to check if post-processing is causing the blur.
+  - **Make sure `mils` (`thousandth`) is OFF before Auto-Draw**:
+    - In **Drawing & Grid Options**, verify **`mils`** is unchecked before clicking **Auto-Draw to Reticle**.
+    - *Why:* When `mils` (`thousandth:b=true`) is enabled, element coordinates scale dynamically with each tank's optic magnification (zoom FOV) instead of staying fixed to screen coordinates. For **Color Dot Mosaic**, dot *positions* stretch apart or bunch together with zoom while dot *sizes* remain fixed in font units, turning the image into scattered gaps or overlapping blobs.
+  - **Verify true geometry & primitive limits**:
+    - Uncheck **`Show`** under **Ref Image & Auto-Draw** in the editor to ensure the crisp reference PNG/JPG isn't bleeding through underneath and hiding gaps.
+    - If combining a base crosshair with `8,000` dots, lower **Dot Budget** (e.g., `3,000–5,000`) so War Thunder doesn't truncate the fine-detail refinement dots at the end of `drawTexts`, and remember to **restart War Thunder** instead of relying on `Alt + F9`.
 - **`Alt + F9` to reload sights in-game does not work**:
   - Pressing **`Alt + F9`** to reload custom sights without closing War Thunder will likely **not** work, as hot-reloading has been unreliable in War Thunder for years. **The reliable solution after adding or editing a `.blk` sight is to restart the game.**
 - **Sight does not show up or fails to load in War Thunder**:

@@ -21,6 +21,7 @@
     draw: '#34d399'
   };
   const AUTOSAVE_STORAGE_KEY = 'wt_reticle_studio_autosave_v1';
+  const POST_SAVE_MODAL_HIDE_KEY = 'wt_reticle_studio_hide_post_save_v1';
   const WT_TEXT_METRICS = (window.ColorDotsEngine && window.ColorDotsEngine.WT_TEXT_METRICS) || {
     DOT_GLYPH: '\u2512',
     HBAR_GLYPH: '\u252A',
@@ -14365,6 +14366,43 @@
     }
   }
 
+  function isPostSaveModalHidden() {
+    try {
+      return window.localStorage.getItem(POST_SAVE_MODAL_HIDE_KEY) === '1';
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function setPostSaveModalHidden(hide) {
+    try {
+      if (hide) {
+        window.localStorage.setItem(POST_SAVE_MODAL_HIDE_KEY, '1');
+      } else {
+        window.localStorage.removeItem(POST_SAVE_MODAL_HIDE_KEY);
+      }
+    } catch (_err) {
+      // Ignore storage security/quota errors cleanly
+    }
+  }
+
+  function closePostSaveModal() {
+    const modal = $('postSaveModal');
+    if (modal) modal.hidden = true;
+  }
+
+  function maybeShowPostSaveModal(savedLabel = '') {
+    const modal = $('postSaveModal');
+    if (!modal || isPostSaveModalHidden()) return;
+    if ($('postSaveModalSubtitle')) {
+      $('postSaveModalSubtitle').textContent = savedLabel || 'Ready to install in UserSights';
+    }
+    if ($('chkHidePostSaveModal')) {
+      $('chkHidePostSaveModal').checked = false;
+    }
+    modal.hidden = false;
+  }
+
   async function saveBlkFile(forceMode = null) {
     const explicitMode = typeof forceMode === 'string' ? forceMode : null;
     if (explicitMode !== 'hud_preset') {
@@ -14420,6 +14458,7 @@
         `Saved both: ${names.reticleFile} (→ all_tanks) & ${names.presetFile} (→ tank_sight_presets)`
       );
       updatePrimarySaveButtonState();
+      maybeShowPostSaveModal(`Saved ${names.reticleFile} & ${names.presetFile}`);
       return;
     }
 
@@ -14449,6 +14488,7 @@
         const folderHint = isPresetOnly ? 'UserSights/tank_sight_presets/' : 'UserSights/all_tanks/ or <tank-ID>/';
         showToast(`Saved ${handle.name} (Place in ${folderHint})`);
         updatePrimarySaveButtonState();
+        maybeShowPostSaveModal(`Saved ${handle.name}`);
         return;
       } catch (err) {
         if (err && err.name === 'AbortError') return;
@@ -14459,6 +14499,7 @@
     const folderHint = isPresetOnly ? 'UserSights/tank_sight_presets/' : 'UserSights/all_tanks/ or <tank-ID>/';
     showToast(`Downloaded ${outName} (Place in ${folderHint})`);
     updatePrimarySaveButtonState();
+    maybeShowPostSaveModal(`Saved ${outName}`);
   }
 
   function downloadBlobFile(filename, blob) {
@@ -14608,6 +14649,7 @@
     const blob = buildZipBlob(entries);
     downloadBlobFile(zipName, blob);
     showToast(`Exported ${zipName} (${entries.map((it) => it.path).join(' + ')})`);
+    maybeShowPostSaveModal(`Exported ${zipName}`);
   }
 
   function encodeCompactAutosaveDoc(doc) {
@@ -16792,6 +16834,7 @@
       const outName = targetFmt === 'hud_preset' ? names.presetFile : names.reticleFile;
       downloadTextFile(outName, $('rawBlkTextarea').value);
       showToast(`Downloaded ${outName}`);
+      maybeShowPostSaveModal(`Downloaded ${outName}`);
     });
     $('btnModalDownloadBoth')?.addEventListener('click', () => {
       saveBlkFile('both');
@@ -16814,6 +16857,34 @@
       }
       $('guideModal').addEventListener('click', (e) => {
         if (e.target === $('guideModal')) $('guideModal').hidden = true;
+      });
+    }
+
+    // Post-Save Image Quality Tips & GitHub Star Modal
+    if ($('postSaveModal')) {
+      $('chkHidePostSaveModal')?.addEventListener('change', (e) => {
+        setPostSaveModalHidden(!!e.target.checked);
+      });
+      $('btnClosePostSaveModal')?.addEventListener('click', closePostSaveModal);
+      $('btnPostSaveDone')?.addEventListener('click', closePostSaveModal);
+      $('postSaveModal').addEventListener('click', (e) => {
+        if (e.target === $('postSaveModal')) closePostSaveModal();
+      });
+      $('btnPostSaveOpenGuide')?.addEventListener('click', () => {
+        closePostSaveModal();
+        if ($('codeModal') && !$('codeModal').hidden) {
+          $('codeModal').hidden = true;
+        }
+        if ($('guideModal')) {
+          $('guideModal').hidden = false;
+          const acc = $('guideImageQualityAccordion');
+          if (acc) {
+            acc.open = true;
+            requestAnimationFrame(() => {
+              acc.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
+          }
+        }
       });
     }
 
@@ -18443,6 +18514,10 @@
         state.eyedropper = null;
         canvas.classList.remove('eyedropper-active');
         showToast('Eyedropper canceled');
+        return;
+      }
+      if ($('postSaveModal') && !$('postSaveModal').hidden) {
+        closePostSaveModal();
         return;
       }
       if ($('undrawnImageModal') && !$('undrawnImageModal').hidden) {

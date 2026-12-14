@@ -299,6 +299,26 @@
         </button>
         </div>
         <div class="toolbar-footer">
+          <a id="btnReportIssue" class="tool-action-btn toolbar-issue-btn"
+            href="https://github.com/joshua-cislini/WT-Sight-Editor/issues/new"
+            target="_blank" rel="noopener noreferrer"
+            aria-label="Report a bug or issue on GitHub"
+            title="Report a Bug / Issue on GitHub">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 2l1.88 1.88" />
+              <path d="M14.12 3.88L16 2" />
+              <path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1" />
+              <path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6" />
+              <path d="M12 20v-9" />
+              <path d="M6.53 9C4.6 8.8 3 7.1 3 5" />
+              <path d="M6 13H2" />
+              <path d="M3 21c0-2.1 1.7-3.9 3.8-4" />
+              <path d="M20.97 5c0 2.1-1.6 3.8-3.5 4" />
+              <path d="M22 13h-4" />
+              <path d="M17.2 17c2.1.1 3.8 1.9 3.8 4" />
+            </svg>
+          </a>
           <button id="btnDebugStats" class="tool-action-btn toolbar-perf-btn" aria-label="Toggle Performance Telemetry"
             aria-pressed="false" title="Toggle Performance Telemetry (FPS, Frame Time, Caches, Memory)">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65"
@@ -2307,6 +2327,52 @@
             (a known War Thunder limitation). <strong>Restart the game</strong> after adding or editing a sight, and
             ensure filenames contain <strong>no spaces</strong>.
           </p>
+          <details class="guide-accordion" id="guideImageQualityAccordion">
+            <summary class="guide-accordion-summary">My image quality sucks in War Thunder, what do I do?</summary>
+            <div class="guide-accordion-body">
+              <p>
+                First, set War Thunder's reticle font size to <strong>Small text</strong> instead of Medium or Large
+                (or turn <strong>Reticle Parameters</strong> <strong>Off</strong> so the game uses the
+                <code>.blk</code> file's default sizing). <strong>Color Dot Mosaic</strong> uses calibrated
+                <code>drawTexts</code> (<code>┒</code>) glyphs, so larger overrides inflate dots into blurry blobs:
+              </p>
+              <ol class="guide-list">
+                <li>In War Thunder, open <strong>Options → Main Parameters → Ground Vehicle Battle Settings → Sight Settings</strong>.</li>
+                <li>Select your sight under <strong>Reticle</strong>.</li>
+                <li>Expand <strong>Reticle Parameters</strong> on the left panel.</li>
+                <li>
+                  Set the first dropdown to <strong>On</strong>, keep line thickness on <strong>default</strong>, and
+                  change the text size dropdown to <strong>Small text</strong> (or set <strong>Reticle Parameters</strong>
+                  to <strong>Off</strong>).
+                </li>
+                <li>Save your sight preset and test it in Test Drive.</li>
+              </ol>
+              <p class="guide-accordion-subhead">
+                <strong>If it is already set to Small text (or that didn't help):</strong>
+              </p>
+              <ul class="guide-list">
+                <li>
+                  <strong>Check Upscaling &amp; Anti-Aliasing (TAA / DLSS / FSR / XeSS):</strong> Go to
+                  <strong>Options → Graphics</strong>. Temporal anti-aliasing and upscalers can smear thin custom sight
+                  lines and tiny mosaic dots. Test at native resolution with upscaling off (or TAA off / FXAA) to check
+                  if post-processing is causing the blur.
+                </li>
+                <li>
+                  <strong>Make sure <code>mils</code> (<code>thousandth</code>) is OFF before Auto-Draw:</strong> Under
+                  <strong>Drawing &amp; Grid Options</strong>, keep <strong><code>mils</code></strong> unchecked before
+                  clicking <strong>Auto-Draw to Reticle</strong>. When <code>mils</code> (<code>thousandth:b=true</code>)
+                  is enabled, coordinates scale with each tank's optic zoom FOV while dot sizes stay fixed in font units,
+                  turning images into scattered gaps or overlapping blobs.
+                </li>
+                <li>
+                  <strong>Hide the Reference Image &amp; check Dot Budget:</strong> Uncheck <strong>Show</strong> in
+                  <strong>Ref Image &amp; Auto-Draw</strong> to inspect the real sight without the original image
+                  bleeding through underneath. If you also have a base crosshair, try lowering <strong>Dot Budget</strong>
+                  to <code>3,000–5,000</code> so War Thunder doesn't truncate the fine-detail dots at the end of the file.
+                </li>
+              </ul>
+            </div>
+          </details>
         </section>
       </div>
       <div class="modal-footer modal-footer-between">
@@ -2373,6 +2439,73 @@
         <button id="btnUndrawnCancel" class="btn btn-ghost">Cancel</button>
         <button id="btnUndrawnContinue" class="btn btn-secondary">Save Anyway</button>
         <button id="btnUndrawnAutoDraw" class="btn btn-primary">Auto-Draw &amp; Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Post-Save Image Quality Tips & GitHub Star Modal -->
+  <div class="modal-backdrop modal-backdrop-elevated" id="postSaveModal" role="dialog" aria-modal="true"
+    aria-labelledby="postSaveModalTitle" hidden>
+    <div class="modal-dialog modal-dialog-advisory">
+      <div class="modal-header">
+        <div class="modal-title">
+          <strong id="postSaveModalTitle" class="title-3">Sight Saved: Quick War Thunder Tips</strong>
+          <span class="mono muted-note" id="postSaveModalSubtitle">Ready to install in UserSights</span>
+        </div>
+        <button id="btnClosePostSaveModal" class="btn btn-icon" title="Close" aria-label="Close tips popup">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body advisory-modal-body post-save-modal-body">
+        <div class="post-save-tips">
+          <div class="post-save-tips-head">
+            <strong>Image looks blurry or distorted in War Thunder?</strong>
+            <button type="button" id="btnPostSaveOpenGuide" class="post-save-guide-link">Full step-by-step guide →</button>
+          </div>
+          <ul class="advisory-list post-save-list">
+            <li>
+              <strong>Set Reticle Font Size to <code>Small text</code>:</strong> In WT open
+              <strong>Sight Settings → Reticle → Reticle Parameters</strong>, keep line thickness on
+              <strong>default</strong>, and set text size to <strong>Small text</strong> (or turn
+              <strong>Reticle Parameters</strong> <strong>Off</strong>).
+            </li>
+            <li>
+              <strong>Check Upscaling / TAA &amp; <code>mils</code>:</strong> DLSS/FSR/TAA can smear small dots, and
+              having <strong><code>mils</code></strong> checked before Auto-Draw makes dot positions scale with optic zoom
+              while dot sizes stay fixed.
+            </li>
+            <li>
+              <strong>Restart War Thunder:</strong> <code>Alt + F9</code> rarely reloads custom sights reliably, and
+              filenames must contain <strong>no spaces</strong>.
+            </li>
+          </ul>
+        </div>
+
+        <div class="post-save-star-card">
+          <div class="post-save-star-text">
+            <strong>Enjoying WT Reticle Studio?</strong>
+            <p>If this tool helped you create your sight, leaving a star on GitHub really helps support the project and lets other players find it.</p>
+          </div>
+          <a id="btnPostSaveStarRepo" class="btn btn-secondary post-save-star-btn"
+            href="https://github.com/joshua-cislini/WT-Sight-Editor"
+            target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+            </svg>
+            <span>Star on GitHub</span>
+          </a>
+        </div>
+      </div>
+      <div class="modal-footer modal-footer-between post-save-footer">
+        <label class="post-save-optout">
+          <input type="checkbox" id="chkHidePostSaveModal" />
+          <span>Don't show this reminder again</span>
+        </label>
+        <button id="btnPostSaveDone" class="btn btn-primary">Got it</button>
       </div>
     </div>
   </div>
