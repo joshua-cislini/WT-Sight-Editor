@@ -719,7 +719,7 @@
             </div>
             <div class="range-preview-row range-preview-meta">
               <select id="selPreviewShell" class="mini-select" title="Ballistic shell profile for range simulation">
-                <option value="auto">Auto (935 m/s)</option>
+                <option value="auto">Auto</option>
                 <option value="panther_apcbc">Panther APCBC (935 m/s)</option>
                 <option value="tiger_aphe">Tiger 88 APHE (773 m/s)</option>
                 <option value="he_700">HE Frag (700 m/s)</option>
@@ -993,7 +993,255 @@
           </div>
         </details>
 
-        <!-- 3. Tank Sight Preset (HUD Widgets & Reticle Overrides) -->
+        <!-- 3. Ballistic & Stadiametric Generator -->
+        <details class="panel" id="ballisticGenPanel">
+          <summary class="panel-header">
+            <span>Ballistic &amp; Stadiametric Generator</span>
+            <span class="badge mono" id="balGenCountBadge">Ready</span>
+          </summary>
+          <div class="panel-body">
+            <div class="field-row">
+              <label for="selBalGenMode">Mode</label>
+              <select id="selBalGenMode">
+                <option value="stadiametric">Stadiametric Funnel</option>
+                <option value="lead_ladder">Moving-Target Lead Ladder</option>
+                <option value="drop_ladder">Ballistic Drop Ladder</option>
+                <option value="linear_scroll_rf">Linear-Scroll Rangefinder (moveRadial)</option>
+              </select>
+            </div>
+
+            <div class="sub-box">
+              <div class="sub-title">Shell Ballistics</div>
+              <div class="field-row">
+                <label for="selBalArchetype">Archetype</label>
+                <select id="selBalArchetype">
+                  <option value="apfsds">APFSDS (Sabot Rod)</option>
+                  <option value="apds">APDS (Sub-Caliber)</option>
+                  <option value="apcbc" selected>APCBC / APHE (Full-Caliber)</option>
+                  <option value="heat_fs">HEAT-FS (Fin-Stabilized)</option>
+                  <option value="he">HE (High-Explosive)</option>
+                  <option value="howitzer">Low-Velocity Howitzer</option>
+                  <option value="autocannon">Autocannon AP/HE</option>
+                </select>
+              </div>
+              <div class="field-row">
+                <label for="numBalVelocity">Velocity (m/s)</label>
+                <input type="number" id="numBalVelocity" value="935" step="5" min="50" max="2500" />
+              </div>
+              <div class="field-row">
+                <label for="selBalDragModel">Drag Model</label>
+                <select id="selBalDragModel">
+                  <option value="quadratic" selected>Quadratic Air Drag (RK4)</option>
+                  <option value="vacuum">Zero-Drag Parabolic</option>
+                </select>
+              </div>
+              <div class="field-row">
+                <label for="numBalDragK">Drag k (1/m)</label>
+                <input type="number" id="numBalDragK" value="0.00011" step="0.00001" min="0" max="0.005" />
+              </div>
+              <details class="mini-disclosure">
+                <summary class="mini-disclosure-summary">Derive drag from shell mass &amp; caliber</summary>
+                <div class="mini-disclosure-body">
+                  <div class="field-row">
+                    <label>Cal / Mass / Cd</label>
+                    <div class="triple-inputs">
+                      <input type="number" id="numBalCaliberMm" value="75" step="1" min="5" max="460"
+                        aria-label="Shell caliber in millimeters" title="Caliber (mm)" />
+                      <input type="number" id="numBalMassKg" value="6.8" step="0.1" min="0.05" max="500"
+                        aria-label="Shell mass in kilograms" title="Mass (kg)" />
+                      <input type="number" id="numBalCd" value="0.28" step="0.01" min="0.05" max="2"
+                        aria-label="Drag coefficient Cd" title="Drag coefficient (Cd)" />
+                    </div>
+                  </div>
+                  <button type="button" id="btnComputeDragK" class="btn btn-xs btn-secondary full-width">Compute k</button>
+                </div>
+              </details>
+            </div>
+
+            <div class="sub-box">
+              <div class="sub-title">Range Scale (m)</div>
+              <div class="field-row">
+                <label>Min / Max / Step</label>
+                <div class="triple-inputs">
+                  <input type="number" id="numBalMinRange" value="200" step="50" min="50" max="6000"
+                    aria-label="Minimum range in meters" title="Min range (m)" />
+                  <input type="number" id="numBalMaxRange" value="2400" step="100" min="100" max="8000"
+                    aria-label="Maximum range in meters" title="Max range (m)" />
+                  <input type="number" id="numBalStepRange" value="200" step="50" min="25" max="1000"
+                    aria-label="Range step in meters" title="Step (m)" />
+                </div>
+              </div>
+              <div class="field-row">
+                <label for="numBalLabelStep">Label Every (m)</label>
+                <input type="number" id="numBalLabelStep" value="400" step="100" min="50" max="2000" />
+              </div>
+            </div>
+
+            <!-- Shared Target Dimensions (used by Stadiametric & Linear-Scroll RF) -->
+            <div id="balTargetDimsBox" class="sub-box">
+              <div class="sub-title">Target Dimensions (m)</div>
+              <div class="field-row">
+                <label>W / L / H</label>
+                <div class="triple-inputs">
+                  <input type="number" id="numBalTargetW" value="3.4" step="0.1" min="0.3" max="30"
+                    aria-label="Target width in meters" title="Width (m)" />
+                  <input type="number" id="numBalTargetL" value="6.8" step="0.1" min="0.3" max="40"
+                    aria-label="Target length in meters" title="Length (m)" />
+                  <input type="number" id="numBalTargetH" value="2.5" step="0.1" min="0.3" max="15"
+                    aria-label="Target height in meters" title="Height (m)" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Stadiametric Options -->
+            <div id="balOptStadia" class="sub-box">
+              <div class="sub-title">Stadiametric Options</div>
+              <div class="field-row">
+                <label for="selBalStadiaLayout">Layout</label>
+                <select id="selBalStadiaLayout">
+                  <option value="drop_funnel" selected>Ballistic-Drop Width Funnel</option>
+                  <option value="pso_curve">PSO-Style Height Curve</option>
+                  <option value="standalone_funnel">Standalone Offset Width Funnel</option>
+                </select>
+              </div>
+              <div class="toggle-grid">
+                <label class="toggle-chip" title="Draw outer broadside target length ticks">
+                  <input type="checkbox" id="chkBalShowLength" />
+                  <span>Length Marks</span>
+                </label>
+                <label class="toggle-chip" title="Connect left and right funnel markers into continuous curves">
+                  <input type="checkbox" id="chkBalConnectCurve" checked />
+                  <span>Connect Curve</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Lead Ladder Options -->
+            <div id="balOptLead" class="sub-box" hidden>
+              <div class="sub-title">Lead Ladder Options</div>
+              <div class="field-row">
+                <label for="selBalLeadLayout">Layout</label>
+                <select id="selBalLeadLayout">
+                  <option value="ballistic_tree" selected>Ballistic Lead Tree (Range × Speed)</option>
+                  <option value="horizontal_axis">Horizontal Lead Ticks</option>
+                </select>
+              </div>
+              <div class="field-row">
+                <label for="numBalTargetSpeed">Target Speed (km/h)</label>
+                <input type="number" id="numBalTargetSpeed" value="35" step="5" min="5" max="150" />
+              </div>
+              <div class="field-row" id="balLeadRefRangeRow" hidden>
+                <label for="numBalLeadRefRange">Reference Range (m)</label>
+                <input type="number" id="numBalLeadRefRange" value="1000" step="100" min="100" max="4000" />
+              </div>
+              <div class="toggle-grid">
+                <label class="toggle-chip" title="Include intermediate 50% speed lead ticks">
+                  <input type="checkbox" id="chkBalHalfSpeed" checked />
+                  <span>50% Speed Marks</span>
+                </label>
+                <label class="toggle-chip" title="Connect lead markers across ranges">
+                  <input type="checkbox" id="chkBalLeadCurve" />
+                  <span>Connect Curve</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Drop Ladder Options -->
+            <div id="balOptDrop" class="sub-box" hidden>
+              <div class="sub-title">Drop Ladder Options</div>
+              <div class="field-row">
+                <label for="selBalDropStyle">Tick Style</label>
+                <select id="selBalDropStyle">
+                  <option value="bars" selected>Horizontal Bars</option>
+                  <option value="chevrons">Aiming Chevrons (^)</option>
+                  <option value="dots">Range Dots (drawCircles)</option>
+                  <option value="brackets">Open-Center Brackets</option>
+                </select>
+              </div>
+              <div class="toggle-grid">
+                <label class="toggle-chip" title="Draw vertical spine linking drop ticks">
+                  <input type="checkbox" id="chkBalDropSpine" checked />
+                  <span>Center Spine</span>
+                </label>
+                <label class="toggle-chip" title="Append estimated impact velocity (m/s) next to major marks">
+                  <input type="checkbox" id="chkBalDropVel" />
+                  <span>Impact Velocity</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Linear-Scroll Rangefinder Options -->
+            <div id="balOptScrollRf" class="sub-box" hidden>
+              <div class="sub-title">Linear-Scroll Rangefinder (moveRadial)</div>
+              <div class="field-row">
+                <label for="selBalScrollStyle">Bracket Style</label>
+                <select id="selBalScrollStyle">
+                  <option value="corners" selected>Corner Gate Brackets</option>
+                  <option value="bars">Horizontal Wing Bars</option>
+                  <option value="width_length">Width &amp; Length Ticks</option>
+                </select>
+              </div>
+              <div class="field-row">
+                <label for="numBalScrollGain">Scroll Travel Gain</label>
+                <input type="number" id="numBalScrollGain" value="2.5" step="0.25" min="0.5" max="12"
+                  title="Linear mil travel multiplier per mil of sight zeroing drop" />
+              </div>
+            </div>
+
+            <div class="sub-box">
+              <div class="sub-title">Labels, Placement &amp; Optic</div>
+              <div class="toggle-grid">
+                <label class="toggle-chip">
+                  <input type="checkbox" id="chkBalShowLabels" checked />
+                  <span>Range Labels</span>
+                </label>
+                <label class="toggle-chip">
+                  <input type="checkbox" id="chkBalShowTof" />
+                  <span>Flight Time (s)</span>
+                </label>
+                <label class="toggle-chip" title="Replace the previously generated ballistic set instead of stacking">
+                  <input type="checkbox" id="chkBalReplaceLast" checked />
+                  <span>Replace Last</span>
+                </label>
+              </div>
+              <div class="field-row">
+                <label for="numBalOpticZoom">Optic Zoom (×)</label>
+                <input type="number" id="numBalOpticZoom" value="8" step="0.5" min="1" max="30"
+                  title="Scales generated label legibility for the target gunner sight magnification" />
+              </div>
+              <div class="field-row">
+                <label>Offset X / Y (mil)</label>
+                <div class="dual-inputs">
+                  <input type="number" id="numBalOffsetX" value="0" step="1"
+                    aria-label="Horizontal offset in mils" title="Horizontal offset (mils)" />
+                  <input type="number" id="numBalOffsetY" value="0" step="1"
+                    aria-label="Vertical offset in mils" title="Vertical offset (mils)" />
+                </div>
+              </div>
+              <div class="field-row">
+                <label for="selBalLayer">Target Layer</label>
+                <select id="selBalLayer">
+                  <option value="draw" selected>Drawn Layer</option>
+                  <option value="base">Base Layer</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="bal-readout-strip mono" id="balGenReadout" role="status" aria-live="polite">
+              1000m: -- mil · --s · -- m/s | -- shapes
+            </div>
+
+            <button type="button" id="btnBalGenerate" class="btn btn-sm btn-primary full-width">
+              Generate to Canvas
+            </button>
+            <div class="btn-row">
+              <button type="button" id="btnBalPreviewRange" class="btn btn-xs btn-secondary">Preview in Range Sim</button>
+              <button type="button" id="btnBalUndo" class="btn btn-xs btn-ghost" disabled>Undo Generated</button>
+            </div>
+          </div>
+        </details>
+
+        <!-- 4. Tank Sight Preset (HUD Widgets & Reticle Overrides) -->
         <details class="panel" id="hudPresetPanel">
           <summary class="panel-header">
             <span>Tank Sight Preset (HUD)</span>
@@ -2119,6 +2367,100 @@
               <input type="number" id="numGlobalDistOffset" value="0" step="1" />
             </div>
             <div class="sub-box">
+              <div class="sub-title">Classic Rangefinder &amp; Ally Readout (CDK)</div>
+              <div class="toggle-grid">
+                <label class="toggle-chip" title="rangefinderUseThousandth:b: Interpret rangefinderVerticalOffset in mils">
+                  <input type="checkbox" id="chkRfUseThousandth" />
+                  <span>RF in mils</span>
+                </label>
+                <label class="toggle-chip" title="drawAdditionalLines:b: Draw additional distance ticks on central vertical axis">
+                  <input type="checkbox" id="chkDrawAddLines" checked />
+                  <span>Additional Ticks</span>
+                </label>
+              </div>
+              <div class="field-row">
+                <label>RF Offset X / Y</label>
+                <div class="dual-inputs">
+                  <input type="number" id="numRfOffsetX" value="5" step="0.5"
+                    aria-label="rangefinderHorizontalOffset" title="rangefinderHorizontalOffset:r (mils, + right)" />
+                  <input type="number" id="numRfOffsetY" value="0.1" step="0.02"
+                    aria-label="rangefinderVerticalOffset" title="rangefinderVerticalOffset:r (+ up)" />
+                </div>
+              </div>
+              <div class="field-row">
+                <label for="numRfTextScale" title="rangefinderTextScale:r">RF Text Scale</label>
+                <input type="number" id="numRfTextScale" value="0.7" step="0.05" min="0.1" max="5" />
+              </div>
+              <div class="field-row">
+                <label for="colRfBar1" title="rangefinderProgressBarColor1:c">RF Bar Fill</label>
+                <input type="color" id="colRfBar1" value="#00ff00" />
+                <input type="range" id="rngRfBar1Alpha" min="0" max="255" value="64"
+                  aria-label="RF bar fill alpha" title="RF Bar Fill Alpha (0-255)" />
+                <span class="val-pill mono" id="lblRfBar1Alpha">25%</span>
+              </div>
+              <div class="field-row">
+                <label for="colRfBar2" title="rangefinderProgressBarColor2:c">RF Bar Bg</label>
+                <input type="color" id="colRfBar2" value="#ffffff" />
+                <input type="range" id="rngRfBar2Alpha" min="0" max="255" value="64"
+                  aria-label="RF bar background alpha" title="RF Bar Background Alpha (0-255)" />
+                <span class="val-pill mono" id="lblRfBar2Alpha">25%</span>
+              </div>
+              <div class="field-row">
+                <label>Ally Offset X / Y</label>
+                <div class="dual-inputs">
+                  <input type="number" id="numDetectAllyX" value="4" step="0.5"
+                    aria-label="detectAllyOffset X" title="detectAllyOffset:p2 X" />
+                  <input type="number" id="numDetectAllyY" value="0.05" step="0.01"
+                    aria-label="detectAllyOffset Y" title="detectAllyOffset:p2 Y" />
+                </div>
+              </div>
+              <div class="field-row">
+                <label for="numDetectAllyScale" title="detectAllyTextScale:r">Ally Text Scale</label>
+                <input type="number" id="numDetectAllyScale" value="0.7" step="0.05" min="0.1" max="5" />
+              </div>
+              <div class="field-row">
+                <label>Range Readout X/Y</label>
+                <div class="dual-inputs">
+                  <input type="number" id="numDistCorrX" value="-0.26" step="0.01"
+                    aria-label="distanceCorrectionPos X" title="distanceCorrectionPos:p2 X" />
+                  <input type="number" id="numDistCorrY" value="-0.05" step="0.01"
+                    aria-label="distanceCorrectionPos Y" title="distanceCorrectionPos:p2 Y" />
+                </div>
+              </div>
+              <details class="mini-disclosure">
+                <summary class="mini-disclosure-summary">Classic Scale Notch Sizes (CDK)</summary>
+                <div class="mini-disclosure-body">
+                  <div class="field-row">
+                    <label>Horz Ticks (Maj/Min)</label>
+                    <div class="dual-inputs">
+                      <input type="number" id="numHorVertMaj" value="3" step="0.5" min="0"
+                        aria-label="crosshairHorVertSize major" title="crosshairHorVertSize:p2 major notch" />
+                      <input type="number" id="numHorVertMin" value="2" step="0.5" min="0"
+                        aria-label="crosshairHorVertSize minor" title="crosshairHorVertSize:p2 minor notch" />
+                    </div>
+                  </div>
+                  <div class="field-row">
+                    <label>Dist Main (Len/Add)</label>
+                    <div class="dual-inputs">
+                      <input type="number" id="numDistMainA" value="0.03" step="0.002" min="0"
+                        aria-label="crosshairDistHorSizeMain length" title="crosshairDistHorSizeMain:p2 base length" />
+                      <input type="number" id="numDistMainB" value="0.02" step="0.002" min="0"
+                        aria-label="crosshairDistHorSizeMain extra" title="crosshairDistHorSizeMain:p2 extra major length" />
+                    </div>
+                  </div>
+                  <div class="field-row">
+                    <label>Dist Ctr (Len/Add)</label>
+                    <div class="dual-inputs">
+                      <input type="number" id="numDistAddA" value="0.005" step="0.001" min="0"
+                        aria-label="crosshairDistHorSizeAdditional length" title="crosshairDistHorSizeAdditional:p2 base length" />
+                      <input type="number" id="numDistAddB" value="0.003" step="0.001" min="0"
+                        aria-label="crosshairDistHorSizeAdditional extra" title="crosshairDistHorSizeAdditional:p2 extra major length" />
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+            <div class="sub-box">
               <div class="sub-title" title="Required by War Thunder when placing sights in UserSights/all_tanks/">
                 matchExpClass (all_tanks)</div>
               <div class="toggle-grid">
@@ -2292,13 +2634,15 @@
         </section>
 
         <section class="guide-section">
-          <h4>6. Circular Rangefinders (TZF Style Radial Dials) &amp; Range Preview</h4>
+          <h4>6. Ballistic Generator, Circular Rangefinders &amp; Range Preview</h4>
           <p>
-            Open <strong>Circular Rangefinder (Radial)</strong> in the right sidebar to build native War Thunder radial
-            scales (<code>ballistics { bullet { radial:b=yes } }</code> or top-level <code>radial:b=yes</code>), or
-            assign per-element <code>moveRadial:b=yes</code> under <strong>Selection &amp; CAD</strong>. Click
-            <strong>Range Preview</strong> in the viewport bar to scrub or animate 0 to 4000 m zeroing, optic zoom, and
-            rangefinder or reload HUD simulation.
+            Open <strong>Ballistic &amp; Stadiametric Generator</strong> in the right sidebar to generate editable
+            stadiametric funnels, moving-target lead ladders, ballistic drop ladders, or linear-scroll
+            <code>moveRadial</code> rangefinders. Use <strong>Circular Rangefinder (Radial)</strong> for native War
+            Thunder radial scales (<code>ballistics { bullet { radial:b=yes } }</code> or top-level
+            <code>radial:b=yes</code>), and tune classic rangefinder / ally-detect offsets and progress bar colors
+            under <strong>Sight Global Settings (CDK)</strong>. Click <strong>Range Preview</strong> in the viewport bar
+            to scrub or animate 0 to 4000 m zeroing, optic zoom, and rangefinder or reload simulation.
           </p>
         </section>
 
@@ -2545,6 +2889,7 @@
       appendScript('presets.js');
       appendScript('blk-parser.js');
       appendScript('color-dots-engine.js');
+      appendScript('ballistic-gen.js');
 
       function bootApp() {
         if (appAppended) return;

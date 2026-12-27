@@ -184,6 +184,7 @@
     eyedropper: null,
     autosaveTimer: 0,
     lastTraceIds: new Set(),
+    lastBallisticGenIds: new Set(),
     nextRefImageId: 0,
     drawnImageIds: new Set(),
     lastTraceSourceIds: new Set(),
@@ -1583,6 +1584,9 @@
         crosshairThermalColor: { ...(h.crosshairThermalColor || { r: 242, g: 248, b: 255, a: 255 }) },
         reticle: { ...(h.reticle || { included: false, overridden: false, lineWidth: 0, fontSize: 0.7 }) },
         crosshairHorVertSize: [...(h.crosshairHorVertSize || [3, 2])],
+        rangefinderProgressBarColor1: { ...(h.rangefinderProgressBarColor1 || { r: 0, g: 255, b: 0, a: 64 }) },
+        rangefinderProgressBarColor2: { ...(h.rangefinderProgressBarColor2 || { r: 255, g: 255, b: 255, a: 64 }) },
+        detectAllyOffset: [...(h.detectAllyOffset || [4, 0.05])],
         crosshairDistHorSizeMain: [...(h.crosshairDistHorSizeMain || [0.03, 0.02])],
         crosshairDistHorSizeAdditional: [...(h.crosshairDistHorSizeAdditional || [0.005, 0.003])],
         distanceCorrectionPos: [...(h.distanceCorrectionPos || [-0.26, -0.05])],
@@ -6821,16 +6825,63 @@
     }
 
     if (state.rangePreview.active) {
+      const effFontMult = getEffectiveFontMult(h);
       if (h.drawDistanceCorrection) {
         const dcp = h.distanceCorrectionPos || [-0.26, -0.05];
         const pos = worldToScreen(dcp[0], dcp[1]);
-        const fontPx = Math.max(10, 13 * getEffectiveFontMult(h) * (state.cam.scale / BASE_SCALE));
+        const fontPx = Math.max(10, 13 * effFontMult * (state.cam.scale / BASE_SCALE));
         ctx.save();
         ctx.font = `600 ${fontPx}px "Segoe UI", sans-serif`;
         ctx.fillStyle = theme.reticle;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(`${Math.round(state.rangePreview.distance)} m`, pos.x, pos.y);
+        ctx.fillText(`Distance: ${Math.round(state.rangePreview.distance)}`, pos.x, pos.y);
+        ctx.restore();
+      }
+
+      const modernRfShown = !!(state.options.showHudOverlay && state.doc.hudWidgets?.rangefinder?.included && state.doc.hudWidgets?.rangefinder?.visible);
+      if (!modernRfShown) {
+        const simActive = state.hudSim.active;
+        const simElapsed = simActive ? (performance.now() - state.hudSim.startTs) / 1000 : 0;
+        const rfProg = simActive ? Math.min(1, simElapsed / state.hudSim.rfDuration) : 0.65;
+        const rfOffX = Number.isFinite(h.rangefinderHorizontalOffset) ? h.rangefinderHorizontalOffset : 5;
+        const rfOffY = Number.isFinite(h.rangefinderVerticalOffset) ? h.rangefinderVerticalOffset : 0.1;
+        const rfX = rfOffX * activeMilScale;
+        const rfY = h.rangefinderUseThousandth ? (-rfOffY * activeMilScale) : -rfOffY;
+        const rfPos = worldToScreen(rfX, rfY);
+        const rfScale = Number.isFinite(h.rangefinderTextScale) ? Math.max(0.1, h.rangefinderTextScale) : 0.7;
+        const rfFontPx = Math.max(9, 15 * rfScale * effFontMult * (state.cam.scale / BASE_SCALE));
+        const rfText = (simActive && rfProg < 1)
+          ? 'RANGING...'
+          : `${Math.round(state.rangePreview.distance)}`;
+        const barW = Math.max(54, rfFontPx * 5.2);
+        const barH = Math.max(4, Math.round(rfFontPx * 0.34));
+
+        ctx.save();
+        ctx.font = `600 ${rfFontPx}px "Segoe UI", sans-serif`;
+        ctx.fillStyle = theme.reticle;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(rfText, rfPos.x, rfPos.y - 2);
+
+        ctx.fillStyle = rgbaToCss(h.rangefinderProgressBarColor2, 'rgba(255, 255, 255, 0.25)');
+        ctx.fillRect(rfPos.x, rfPos.y, barW, barH);
+        ctx.fillStyle = rgbaToCss(h.rangefinderProgressBarColor1, 'rgba(0, 255, 0, 0.25)');
+        ctx.fillRect(rfPos.x, rfPos.y, barW * rfProg, barH);
+        ctx.restore();
+      }
+
+      if (state.rangePreview.showGuides || state.hudSim.active) {
+        const daOff = Array.isArray(h.detectAllyOffset) && h.detectAllyOffset.length >= 2 ? h.detectAllyOffset : [4, 0.05];
+        const allyPos = worldToScreen((daOff[0] || 0) * activeMilScale, -(daOff[1] || 0));
+        const allyScale = Number.isFinite(h.detectAllyTextScale) ? Math.max(0.1, h.detectAllyTextScale) : 0.7;
+        const allyFontPx = Math.max(8, 13 * allyScale * effFontMult * (state.cam.scale / BASE_SCALE));
+        ctx.save();
+        ctx.font = `600 ${allyFontPx}px "Segoe UI", sans-serif`;
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.75)';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Ally', allyPos.x, allyPos.y);
         ctx.restore();
       }
 
@@ -6856,8 +6907,13 @@
         const ref = getElementBaseRefCanvas(kind, item, activeMilScale);
         const rad = Math.hypot(ref.x - rcx, ref.y - rcy);
         const key = `${rcx.toFixed(4)},${rcy.toFixed(4)}`;
-        if (!pivots.has(key)) pivots.set(key, { x: rcx, y: rcy, radii: [] });
-        if (rad > 0.02) pivots.get(key).radii.push(rad);
+        if (!pivots.has(key)) pivots.set(key, { x: rcx, y: rcy, radii: [], minY: ref.y, maxY: ref.y, trackX: ref.x, count: 0 });
+        const pv = pivots.get(key);
+        if (rad > 0.02) pv.radii.push(rad);
+        pv.minY = Math.min(pv.minY, ref.y);
+        pv.maxY = Math.max(pv.maxY, ref.y);
+        pv.trackX = (pv.trackX * pv.count + ref.x) / (pv.count + 1);
+        pv.count++;
       }
     };
     scanArr('quad', state.doc.quads);
@@ -6869,14 +6925,29 @@
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
     ctx.lineWidth = 1;
     for (const p of pivots.values()) {
+      let medianR = 0;
+      if (p.radii.length > 0) {
+        p.radii.sort((a, b) => a - b);
+        medianR = p.radii[Math.floor(p.radii.length * 0.5)];
+      }
+      if (medianR > 2.5) {
+        // Distant linear-scroll pivot: draw a compact vertical track near the elements instead of an offscreen circle
+        const pTop = worldToScreen(p.trackX, p.minY - 0.02);
+        const pBot = worldToScreen(p.trackX, p.maxY + 0.02);
+        ctx.setLineDash([4, 5]);
+        ctx.beginPath();
+        ctx.moveTo(pTop.x, pTop.y);
+        ctx.lineTo(pBot.x, pBot.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        continue;
+      }
       const sp = worldToScreen(p.x, p.y);
       ctx.beginPath();
       ctx.moveTo(sp.x - 6, sp.y); ctx.lineTo(sp.x + 6, sp.y);
       ctx.moveTo(sp.x, sp.y - 6); ctx.lineTo(sp.x, sp.y + 6);
       ctx.stroke();
-      if (p.radii.length > 0) {
-        p.radii.sort((a, b) => a - b);
-        const medianR = p.radii[Math.floor(p.radii.length * 0.5)];
+      if (medianR > 0) {
         ctx.setLineDash([4, 5]);
         ctx.beginPath();
         ctx.arc(sp.x, sp.y, medianR * state.cam.scale, 0, Math.PI * 2);
@@ -7550,38 +7621,6 @@
     return null;
   }
 
-  function drawCentralSightOverlay(theme) {
-    const h = state.doc.header;
-    const origin = worldToScreen(0, 0);
-    const maskR = 0.6 * state.cam.scale;
-
-    if (!(state.doc.hasSynthesizedStatic && isLayerVisible('base'))) {
-      const staticColor = isMotionColorActive()
-        ? MOTION_COLORS.static
-        : (state.options.colorLayers ? LAYER_COLORS.base : theme.crosshair);
-      ctx.save();
-      ctx.strokeStyle = staticColor;
-      ctx.fillStyle = staticColor;
-      ctx.lineWidth = Math.max(1, getEffectiveLineWidth(h) * 0.85);
-
-      if (h.drawCentralLineVert) {
-        ctx.beginPath();
-        ctx.moveTo(origin.x, origin.y - maskR);
-        ctx.lineTo(origin.x, origin.y + maskR);
-        ctx.stroke();
-      }
-      if (h.drawCentralLineHorz) {
-        ctx.beginPath();
-        ctx.moveTo(origin.x - maskR, origin.y);
-        ctx.lineTo(origin.x + maskR, origin.y);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    drawBallisticScales(theme);
-  }
-
   function renderSelectionOverlay() {
     if (state.selection.size === 0) return;
 
@@ -7698,6 +7737,13 @@
           const rcy = toCanvasUnit(rc[1], th, activeMilScale);
           const spx = halfCW + (rcx - camX) * camS;
           const spy = halfCH + (rcy - camY) * camS;
+          const pts0 = getShapePointsCanvas(kind, item);
+          const ref0 = pts0[0] || { x: rcx, y: rcy };
+          const rpx0 = halfCW + (ref0.x - camX) * camS;
+          const rpy0 = halfCH + (ref0.y - camY) * camS;
+          if (Math.hypot(spx - rpx0, spy - rpy0) > 4000) {
+            break;
+          }
           ctx.strokeStyle = '#38bdf8';
           ctx.lineWidth = 1.2;
           ctx.beginPath();
@@ -7705,14 +7751,10 @@
           ctx.moveTo(spx, spy - 7); ctx.lineTo(spx, spy + 7);
           ctx.stroke();
           if (selected.length === 1) {
-            const pts = getShapePointsCanvas(kind, item);
-            const ref = pts[0] || { x: rcx, y: rcy };
-            const rpx = halfCW + (ref.x - camX) * camS;
-            const rpy = halfCH + (ref.y - camY) * camS;
             ctx.setLineDash([3, 3]);
             ctx.beginPath();
             ctx.moveTo(spx, spy);
-            ctx.lineTo(rpx, rpy);
+            ctx.lineTo(rpx0, rpy0);
             ctx.stroke();
             ctx.setLineDash([]);
           }
@@ -14001,6 +14043,8 @@
         state.fileName = name;
         state.selection.clear();
         state.lastTraceIds.clear();
+        state.lastBallisticGenIds.clear();
+        if ($('btnBalUndo')) $('btnBalUndo').disabled = true;
         state.drawnImageIds.clear();
         state.lastTraceSourceIds.clear();
         state.hudBackdrop.customName = '';
@@ -14803,6 +14847,8 @@
       invalidateDocCaches();
       state.selection.clear();
       state.lastTraceIds.clear();
+      state.lastBallisticGenIds.clear();
+      if ($('btnBalUndo')) $('btnBalUndo').disabled = true;
       state.drawnImageIds.clear();
       state.lastTraceSourceIds.clear();
       $('activeFileName').textContent = state.fileName;
@@ -15318,6 +15364,16 @@
     if ($('rngThermalAlpha')) $('rngThermalAlpha').value = String(thC.a ?? 255);
     if ($('lblThermalAlpha')) $('lblThermalAlpha').textContent = formatAlphaPct(thC.a);
 
+    const rfBar1 = h.rangefinderProgressBarColor1 || { r: 0, g: 255, b: 0, a: 64 };
+    const rfBar2 = h.rangefinderProgressBarColor2 || { r: 255, g: 255, b: 255, a: 64 };
+    if ($('colRfBar1')) $('colRfBar1').value = rgbToHex(rfBar1.r, rfBar1.g, rfBar1.b);
+    if ($('rngRfBar1Alpha')) $('rngRfBar1Alpha').value = String(rfBar1.a ?? 64);
+    if ($('lblRfBar1Alpha')) $('lblRfBar1Alpha').textContent = formatAlphaPct(rfBar1.a ?? 64);
+
+    if ($('colRfBar2')) $('colRfBar2').value = rgbToHex(rfBar2.r, rfBar2.g, rfBar2.b);
+    if ($('rngRfBar2Alpha')) $('rngRfBar2Alpha').value = String(rfBar2.a ?? 64);
+    if ($('lblRfBar2Alpha')) $('lblRfBar2Alpha').textContent = formatAlphaPct(rfBar2.a ?? 64);
+
     // Panel 3: Tank Sight Preset (HUD) mirrored Reticle Optic Colors
     if ($('colHudRetDay')) $('colHudRetDay').value = dayHex;
     if ($('rngHudRetDayAlpha')) $('rngHudRetDayAlpha').value = String(dayC.a ?? 255);
@@ -15384,6 +15440,27 @@
     $('numLineMult').value = h.lineSizeMult;
     $('numFontMult').value = h.fontSizeMult;
     if ($('numGlobalDistOffset')) $('numGlobalDistOffset').value = String(Math.round(h.shotDistScaleOffset || 0));
+    if ($('chkRfUseThousandth')) $('chkRfUseThousandth').checked = !!h.rangefinderUseThousandth;
+    if ($('chkDrawAddLines')) $('chkDrawAddLines').checked = h.drawAdditionalLines !== false;
+    if ($('numRfOffsetX')) $('numRfOffsetX').value = String(h.rangefinderHorizontalOffset ?? 5);
+    if ($('numRfOffsetY')) $('numRfOffsetY').value = String(h.rangefinderVerticalOffset ?? 0.1);
+    if ($('numRfTextScale')) $('numRfTextScale').value = String(h.rangefinderTextScale ?? 0.7);
+    const da = Array.isArray(h.detectAllyOffset) && h.detectAllyOffset.length >= 2 ? h.detectAllyOffset : [4, 0.05];
+    if ($('numDetectAllyX')) $('numDetectAllyX').value = String(da[0] ?? 4);
+    if ($('numDetectAllyY')) $('numDetectAllyY').value = String(da[1] ?? 0.05);
+    if ($('numDetectAllyScale')) $('numDetectAllyScale').value = String(h.detectAllyTextScale ?? 0.7);
+    const dcp = Array.isArray(h.distanceCorrectionPos) && h.distanceCorrectionPos.length >= 2 ? h.distanceCorrectionPos : [-0.26, -0.05];
+    if ($('numDistCorrX')) $('numDistCorrX').value = String(dcp[0] ?? -0.26);
+    if ($('numDistCorrY')) $('numDistCorrY').value = String(dcp[1] ?? -0.05);
+    const hv = Array.isArray(h.crosshairHorVertSize) && h.crosshairHorVertSize.length >= 2 ? h.crosshairHorVertSize : [3, 2];
+    if ($('numHorVertMaj')) $('numHorVertMaj').value = String(hv[0] ?? 3);
+    if ($('numHorVertMin')) $('numHorVertMin').value = String(hv[1] ?? 2);
+    const dm = Array.isArray(h.crosshairDistHorSizeMain) && h.crosshairDistHorSizeMain.length >= 2 ? h.crosshairDistHorSizeMain : [0.03, 0.02];
+    if ($('numDistMainA')) $('numDistMainA').value = String(dm[0] ?? 0.03);
+    if ($('numDistMainB')) $('numDistMainB').value = String(dm[1] ?? 0.02);
+    const daSz = Array.isArray(h.crosshairDistHorSizeAdditional) && h.crosshairDistHorSizeAdditional.length >= 2 ? h.crosshairDistHorSizeAdditional : [0.005, 0.003];
+    if ($('numDistAddA')) $('numDistAddA').value = String(daSz[0] ?? 0.005);
+    if ($('numDistAddB')) $('numDistAddB').value = String(daSz[1] ?? 0.003);
     const mc = h.matchExpClass || { exp_tank: true, exp_heavy_tank: true, exp_tank_destroyer: true, exp_SPAA: true };
     if ($('chkExpTank')) $('chkExpTank').checked = !!mc.exp_tank;
     if ($('chkExpHeavy')) $('chkExpHeavy').checked = !!mc.exp_heavy_tank;
@@ -15436,6 +15513,8 @@
       invalidateDocCaches();
       state.selection.clear();
       state.lastTraceIds.clear();
+      state.lastBallisticGenIds.clear();
+      if ($('btnBalUndo')) $('btnBalUndo').disabled = true;
       state.drawnImageIds.clear();
       state.lastTraceSourceIds.clear();
 
@@ -16687,6 +16766,7 @@
       $('selThousandthMode').addEventListener('change', (e) => {
         state.doc.header.thousandthMode = e.target.value || 'ussr';
         state.doc.modifiedHeaderKeys.add('thousandthMode');
+        if (typeof updateBallisticGenPreviewSummary === 'function') updateBallisticGenPreviewSummary();
         pushHistory();
         requestRender();
       });
@@ -16746,10 +16826,65 @@
     bindColorPair('colLight', 'rngLightAlpha', 'crosshairLightColor', 'light');
     bindColorPair('colNv', 'rngNvAlpha', 'crosshairNvColor', 'nvg');
     bindColorPair('colThermal', 'rngThermalAlpha', 'crosshairThermalColor', 'thermal');
+    bindColorPair('colRfBar1', 'rngRfBar1Alpha', 'rangefinderProgressBarColor1', null);
+    bindColorPair('colRfBar2', 'rngRfBar2Alpha', 'rangefinderProgressBarColor2', null);
     bindColorPair('colHudRetDay', 'rngHudRetDayAlpha', 'crosshairColor', 'day');
     bindColorPair('colHudRetLight', 'rngHudRetLightAlpha', 'crosshairLightColor', 'light');
     bindColorPair('colHudRetNv', 'rngHudRetNvAlpha', 'crosshairNvColor', 'nvg');
     bindColorPair('colHudRetThermal', 'rngHudRetThermalAlpha', 'crosshairThermalColor', 'thermal');
+
+    if ($('chkRfUseThousandth')) bindHeaderToggle('chkRfUseThousandth', 'rangefinderUseThousandth');
+    if ($('chkDrawAddLines')) bindHeaderToggle('chkDrawAddLines', 'drawAdditionalLines');
+
+    const bindHeaderNum = (elId, key, opts = {}) => {
+      const el = $(elId);
+      if (!el) return;
+      el.addEventListener('change', (e) => {
+        let val = parseFloat(e.target.value);
+        if (!Number.isFinite(val)) val = opts.fallback ?? 0;
+        if (opts.min !== undefined) val = Math.max(opts.min, val);
+        if (opts.max !== undefined) val = Math.min(opts.max, val);
+        state.doc.header[key] = val;
+        state.doc.modifiedHeaderKeys.add(key);
+        e.target.value = String(val);
+        pushHistory();
+        requestRender();
+      });
+    };
+    const bindHeaderVec2 = (elId, key, idx, fallbackPair, opts = {}) => {
+      const el = $(elId);
+      if (!el) return;
+      el.addEventListener('change', (e) => {
+        const cur = Array.isArray(state.doc.header[key]) && state.doc.header[key].length >= 2
+          ? [...state.doc.header[key]]
+          : [...fallbackPair];
+        let val = parseFloat(e.target.value);
+        if (!Number.isFinite(val)) val = fallbackPair[idx];
+        if (opts.min !== undefined) val = Math.max(opts.min, val);
+        if (opts.max !== undefined) val = Math.min(opts.max, val);
+        cur[idx] = val;
+        state.doc.header[key] = cur;
+        state.doc.modifiedHeaderKeys.add(key);
+        e.target.value = String(val);
+        pushHistory();
+        requestRender();
+      });
+    };
+
+    bindHeaderNum('numRfOffsetX', 'rangefinderHorizontalOffset', { fallback: 5 });
+    bindHeaderNum('numRfOffsetY', 'rangefinderVerticalOffset', { fallback: 0.1 });
+    bindHeaderNum('numRfTextScale', 'rangefinderTextScale', { fallback: 0.7, min: 0.1, max: 5 });
+    bindHeaderVec2('numDetectAllyX', 'detectAllyOffset', 0, [4, 0.05]);
+    bindHeaderVec2('numDetectAllyY', 'detectAllyOffset', 1, [4, 0.05]);
+    bindHeaderNum('numDetectAllyScale', 'detectAllyTextScale', { fallback: 0.7, min: 0.1, max: 5 });
+    bindHeaderVec2('numDistCorrX', 'distanceCorrectionPos', 0, [-0.26, -0.05]);
+    bindHeaderVec2('numDistCorrY', 'distanceCorrectionPos', 1, [-0.26, -0.05]);
+    bindHeaderVec2('numHorVertMaj', 'crosshairHorVertSize', 0, [3, 2], { min: 0 });
+    bindHeaderVec2('numHorVertMin', 'crosshairHorVertSize', 1, [3, 2], { min: 0 });
+    bindHeaderVec2('numDistMainA', 'crosshairDistHorSizeMain', 0, [0.03, 0.02], { min: 0 });
+    bindHeaderVec2('numDistMainB', 'crosshairDistHorSizeMain', 1, [0.03, 0.02], { min: 0 });
+    bindHeaderVec2('numDistAddA', 'crosshairDistHorSizeAdditional', 0, [0.005, 0.003], { min: 0 });
+    bindHeaderVec2('numDistAddB', 'crosshairDistHorSizeAdditional', 1, [0.005, 0.003], { min: 0 });
 
     if ($('numGlobalDistOffset')) {
       $('numGlobalDistOffset').addEventListener('change', (e) => {
@@ -17189,6 +17324,8 @@
     invalidateDocCaches();
     state.selection.clear();
     state.lastTraceIds.clear();
+    state.lastBallisticGenIds.clear();
+    if ($('btnBalUndo')) $('btnBalUndo').disabled = true;
     $('activeFileName').textContent = state.fileName;
     syncHeaderUIFromDoc();
     syncRadialPanelUIFromDoc();
@@ -17336,11 +17473,37 @@
     }
   }
 
+  function getAutoPreviewBallistics() {
+    if ($('ballisticGenPanel')) {
+      const cfg = readBallisticGenConfig();
+      return {
+        speed: cfg.muzzleVelocityMps,
+        dragK: cfg.dragModel === 'vacuum' ? 0 : cfg.dragPerMeter
+      };
+    }
+    const firstB = state.doc.ballistics?.[0];
+    const speed = firstB?.speed || 935;
+    return {
+      speed,
+      dragK: inferDragK(firstB?.bulletType, speed)
+    };
+  }
+
+  function syncAutoPreviewFromBallisticGen() {
+    if (state.rangePreview.shellKey !== 'auto') return;
+    const autoB = getAutoPreviewBallistics();
+    state.rangePreview.speed = autoB.speed;
+    state.rangePreview.dragK = autoB.dragK;
+    syncRangePreviewUI();
+    if (state.rangePreview.active) requestRender();
+  }
+
   function autoConfigurePreviewForDoc() {
     syncPreviewShellOptions();
     const bullets = state.doc.ballistics || [];
-    let speed = 935;
-    let dragK = 0.00011;
+    const autoB = getAutoPreviewBallistics();
+    let speed = autoB.speed;
+    let dragK = autoB.dragK;
     let maxD = 3200;
 
     if (bullets.length > 0) {
@@ -17361,7 +17524,7 @@
     state.rangePreview.shellKey = bullets.length > 0 ? 'doc_bullet:0' : 'auto';
 
     const autoOpt = $('selPreviewShell')?.querySelector('option[value="auto"]');
-    if (autoOpt) autoOpt.textContent = `Auto (${Math.round(speed)} m/s)`;
+    if (autoOpt) autoOpt.textContent = 'Auto';
     if ($('selPreviewShell')) $('selPreviewShell').value = bullets.length > 0 ? 'doc_bullet:0' : 'auto';
     if ($('rngPreviewDist')) $('rngPreviewDist').max = String(maxD);
     if ($('numPreviewMaxDist')) $('numPreviewMaxDist').value = String(maxD);
@@ -17480,9 +17643,9 @@
         state.rangePreview.speed = presets[val].speed;
         state.rangePreview.dragK = presets[val].dragK;
       } else {
-        const firstB = state.doc.ballistics?.[0];
-        state.rangePreview.speed = firstB?.speed || 935;
-        state.rangePreview.dragK = inferDragK(firstB?.bulletType, state.rangePreview.speed);
+        const autoB = getAutoPreviewBallistics();
+        state.rangePreview.speed = autoB.speed;
+        state.rangePreview.dragK = autoB.dragK;
       }
       syncRangePreviewUI();
       requestRender();
@@ -18723,12 +18886,268 @@
   }
 
   // =========================================================================
+  // Ballistic & Stadiametric Generator Controls
+  // =========================================================================
+  function readBallisticGenConfig() {
+    const parseNumOr = (id, fb) => {
+      const v = parseFloat($(id)?.value);
+      return Number.isFinite(v) ? v : fb;
+    };
+    return {
+      mode: $('selBalGenMode')?.value || 'stadiametric',
+      archetype: $('selBalArchetype')?.value || 'apcbc',
+      muzzleVelocityMps: Math.max(50, Math.min(2500, parseNumOr('numBalVelocity', 935))),
+      dragModel: $('selBalDragModel')?.value === 'vacuum' ? 'vacuum' : 'quadratic',
+      dragPerMeter: Math.max(0, Math.min(0.005, parseNumOr('numBalDragK', 0.00011))),
+      minRangeM: Math.max(50, parseNumOr('numBalMinRange', 200)),
+      maxRangeM: Math.max(100, parseNumOr('numBalMaxRange', 2400)),
+      stepRangeM: Math.max(25, parseNumOr('numBalStepRange', 200)),
+      labelStepM: Math.max(50, parseNumOr('numBalLabelStep', 400)),
+      targetWidthM: Math.max(0.3, parseNumOr('numBalTargetW', 3.4)),
+      targetLengthM: Math.max(0.3, parseNumOr('numBalTargetL', 6.8)),
+      targetHeightM: Math.max(0.3, parseNumOr('numBalTargetH', 2.5)),
+      stadiaLayout: $('selBalStadiaLayout')?.value || 'drop_funnel',
+      showLengthMarks: !!$('chkBalShowLength')?.checked,
+      connectCurve: ($('selBalGenMode')?.value === 'lead_ladder')
+        ? !!$('chkBalLeadCurve')?.checked
+        : !!$('chkBalConnectCurve')?.checked,
+      leadLayout: $('selBalLeadLayout')?.value || 'ballistic_tree',
+      targetSpeedKmh: Math.max(5, parseNumOr('numBalTargetSpeed', 35)),
+      leadRefRangeM: Math.max(100, parseNumOr('numBalLeadRefRange', 1000)),
+      showHalfSpeed: $('chkBalHalfSpeed') ? !!$('chkBalHalfSpeed').checked : true,
+      dropTickStyle: $('selBalDropStyle')?.value || 'bars',
+      showCenterSpine: $('chkBalDropSpine') ? !!$('chkBalDropSpine').checked : true,
+      showImpactVelocity: !!$('chkBalDropVel')?.checked,
+      scrollBracketStyle: $('selBalScrollStyle')?.value || 'corners',
+      scrollTravelGain: Math.max(0.5, Math.min(12, parseNumOr('numBalScrollGain', 2.5))),
+      showLabels: $('chkBalShowLabels') ? !!$('chkBalShowLabels').checked : true,
+      showFlightTime: !!$('chkBalShowTof')?.checked,
+      opticZoom: Math.max(1, Math.min(30, parseNumOr('numBalOpticZoom', 8))),
+      offsetX: parseNumOr('numBalOffsetX', 0),
+      offsetY: parseNumOr('numBalOffsetY', 0),
+      targetLayer: $('selBalLayer')?.value === 'base' ? 'base' : 'draw',
+      thousandthMode: state.doc?.header?.thousandthMode || 'ussr'
+    };
+  }
+
+  function updateBallisticGenModeUI() {
+    const mode = $('selBalGenMode')?.value || 'stadiametric';
+    if ($('balOptStadia')) $('balOptStadia').hidden = mode !== 'stadiametric';
+    if ($('balOptLead')) $('balOptLead').hidden = mode !== 'lead_ladder';
+    if ($('balOptDrop')) $('balOptDrop').hidden = mode !== 'drop_ladder';
+    if ($('balOptScrollRf')) $('balOptScrollRf').hidden = mode !== 'linear_scroll_rf';
+    if ($('balTargetDimsBox')) {
+      $('balTargetDimsBox').hidden = mode !== 'stadiametric' && mode !== 'linear_scroll_rf';
+    }
+    const leadLayout = $('selBalLeadLayout')?.value || 'ballistic_tree';
+    if ($('balLeadRefRangeRow')) {
+      $('balLeadRefRangeRow').hidden = mode !== 'lead_ladder' || leadLayout !== 'horizontal_axis';
+    }
+  }
+
+  function updateBallisticGenPreviewSummary() {
+    const gen = window.BallisticReticleGenerator;
+    const readoutEl = $('balGenReadout');
+    const badgeEl = $('balGenCountBadge');
+    if (!gen || !readoutEl) return;
+    const cfg = readBallisticGenConfig();
+    const result = gen.generateReticleGeometry(cfg);
+    const s1k = result.summary.sample1000m;
+    const prims = result.summary.primitiveCount;
+    if (s1k && s1k.reachable) {
+      readoutEl.textContent = `1000m: ${s1k.dropMils.toFixed(1)} mil · ${s1k.flightTimeSec.toFixed(2)}s · ${Math.round(s1k.impactSpeedMps)} m/s | ${prims} shapes`;
+    } else {
+      readoutEl.textContent = `1000m: unreachable | ${prims} shapes`;
+    }
+    if (badgeEl) {
+      badgeEl.textContent = prims > 0 ? `${prims} items` : 'Ready';
+    }
+  }
+
+  function removeBallisticGenIds(idSet) {
+    if (!idSet || idSet.size === 0) return 0;
+    let removed = 0;
+    for (const key of ['lines', 'quads', 'circles', 'texts']) {
+      const arr = state.doc[key];
+      if (!Array.isArray(arr) || arr.length === 0) continue;
+      const before = arr.length;
+      state.doc[key] = arr.filter((item) => !idSet.has(item.id));
+      removed += before - state.doc[key].length;
+    }
+    for (const id of idSet) {
+      state.selection.delete(id);
+    }
+    return removed;
+  }
+
+  function initBallisticGeneratorControls() {
+    const panel = $('ballisticGenPanel');
+    const gen = window.BallisticReticleGenerator;
+    if (!panel || !gen) return;
+
+    const applyArchetype = (key) => {
+      const arch = gen.SHELL_ARCHETYPES[key];
+      if (!arch) return;
+      if ($('numBalVelocity')) $('numBalVelocity').value = String(arch.muzzleVelocityMps);
+      if ($('numBalDragK')) $('numBalDragK').value = String(arch.dragPerMeter);
+      if ($('numBalCaliberMm')) $('numBalCaliberMm').value = String(arch.caliberMm);
+      if ($('numBalMassKg')) $('numBalMassKg').value = String(arch.massKg);
+      if ($('numBalCd')) $('numBalCd').value = String(arch.dragCoeff);
+      updateBallisticGenPreviewSummary();
+      syncAutoPreviewFromBallisticGen();
+    };
+
+    $('selBalArchetype')?.addEventListener('change', (e) => applyArchetype(e.target.value));
+
+    $('selBalGenMode')?.addEventListener('change', () => {
+      const mode = $('selBalGenMode')?.value;
+      const stadiaLayout = $('selBalStadiaLayout')?.value;
+      if (mode === 'stadiametric' && stadiaLayout === 'pso_curve' && Number($('numBalOffsetX')?.value) === 0 && Number($('numBalOffsetY')?.value) === 0) {
+        if ($('numBalOffsetX')) $('numBalOffsetX').value = '-42';
+        if ($('numBalOffsetY')) $('numBalOffsetY').value = '24';
+      }
+      updateBallisticGenModeUI();
+      updateBallisticGenPreviewSummary();
+    });
+
+    $('selBalStadiaLayout')?.addEventListener('change', () => {
+      if ($('selBalStadiaLayout')?.value === 'pso_curve' && Number($('numBalOffsetX')?.value) === 0 && Number($('numBalOffsetY')?.value) === 0) {
+        if ($('numBalOffsetX')) $('numBalOffsetX').value = '-42';
+        if ($('numBalOffsetY')) $('numBalOffsetY').value = '24';
+      }
+      updateBallisticGenPreviewSummary();
+    });
+
+    $('selBalLeadLayout')?.addEventListener('change', () => {
+      updateBallisticGenModeUI();
+      updateBallisticGenPreviewSummary();
+    });
+
+    $('btnComputeDragK')?.addEventListener('click', () => {
+      const k = gen.computeDragPerMeterFromShell({
+        caliberMm: parseFloat($('numBalCaliberMm')?.value),
+        massKg: parseFloat($('numBalMassKg')?.value),
+        dragCoeff: parseFloat($('numBalCd')?.value)
+      });
+      if ($('numBalDragK')) $('numBalDragK').value = k.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+      if ($('selBalDragModel')) $('selBalDragModel').value = 'quadratic';
+      updateBallisticGenPreviewSummary();
+      syncAutoPreviewFromBallisticGen();
+      showToast(`Computed drag k = ${k.toFixed(6)} /m`);
+    });
+
+    const summaryInputs = [
+      'numBalVelocity', 'selBalDragModel', 'numBalDragK',
+      'numBalMinRange', 'numBalMaxRange', 'numBalStepRange', 'numBalLabelStep',
+      'numBalTargetW', 'numBalTargetL', 'numBalTargetH',
+      'chkBalShowLength', 'chkBalConnectCurve',
+      'numBalTargetSpeed', 'numBalLeadRefRange', 'chkBalHalfSpeed', 'chkBalLeadCurve',
+      'selBalDropStyle', 'chkBalDropSpine', 'chkBalDropVel',
+      'selBalScrollStyle', 'numBalScrollGain',
+      'chkBalShowLabels', 'chkBalShowTof', 'numBalOpticZoom', 'numBalOffsetX', 'numBalOffsetY', 'selBalLayer'
+    ];
+    for (const id of summaryInputs) {
+      const el = $(id);
+      if (!el) continue;
+      const isBallisticShellInput = id === 'numBalVelocity' || id === 'selBalDragModel' || id === 'numBalDragK';
+      const onUpdate = () => {
+        updateBallisticGenPreviewSummary();
+        if (isBallisticShellInput) syncAutoPreviewFromBallisticGen();
+      };
+      el.addEventListener('change', onUpdate);
+      if (el.type === 'number') el.addEventListener('input', onUpdate);
+    }
+
+    $('btnBalGenerate')?.addEventListener('click', () => {
+      const cfg = readBallisticGenConfig();
+      const result = gen.generateReticleGeometry({ ...cfg, nextId: BlkParser.nextId });
+      if (result.summary.primitiveCount === 0) {
+        showToast('No reachable range marks for the current shell parameters', 'warn');
+        return;
+      }
+
+      if ($('chkBalReplaceLast')?.checked && state.lastBallisticGenIds.size > 0) {
+        removeBallisticGenIds(state.lastBallisticGenIds);
+      }
+
+      const newIds = new Set();
+      for (const l of result.lines) { state.doc.lines.push(l); newIds.add(l.id); }
+      for (const q of result.quads) { state.doc.quads.push(q); newIds.add(q.id); }
+      for (const c of result.circles) { state.doc.circles.push(c); newIds.add(c.id); }
+      for (const t of result.texts) { state.doc.texts.push(t); newIds.add(t.id); }
+
+      state.lastBallisticGenIds = newIds;
+      if ($('btnBalUndo')) $('btnBalUndo').disabled = newIds.size === 0;
+      if (cfg.targetLayer === 'base' && !state.layers.base.visible) {
+        state.layers.base.visible = true;
+        if ($('btnBaseVis')) {
+          $('btnBaseVis').classList.add('active');
+          $('btnBaseVis').setAttribute('aria-pressed', 'true');
+        }
+        updateMotionLegend();
+        updateLayerLegend();
+      } else if (cfg.targetLayer === 'draw' && !state.layers.draw.visible) {
+        state.layers.draw.visible = true;
+        if ($('btnDrawVis')) {
+          $('btnDrawVis').classList.add('active');
+          $('btnDrawVis').setAttribute('aria-pressed', 'true');
+        }
+        updateMotionLegend();
+        updateLayerLegend();
+      }
+
+      pushHistory();
+      updateSelectionUI();
+      requestRender();
+      showToast(`Generated ${result.summary.primitiveCount} ballistic shapes (${result.summary.rowCount} ranges)`);
+    });
+
+    $('btnBalUndo')?.addEventListener('click', () => {
+      if (state.lastBallisticGenIds.size === 0) return;
+      const removed = removeBallisticGenIds(state.lastBallisticGenIds);
+      state.lastBallisticGenIds.clear();
+      if ($('btnBalUndo')) $('btnBalUndo').disabled = true;
+      if (removed > 0) {
+        pushHistory();
+        updateSelectionUI();
+        requestRender();
+        showToast(`Removed ${removed} generated ballistic shape(s)`);
+      }
+    });
+
+    $('btnBalPreviewRange')?.addEventListener('click', () => {
+      const cfg = readBallisticGenConfig();
+      state.rangePreview.shellKey = 'auto';
+      if ($('selPreviewShell')) $('selPreviewShell').value = 'auto';
+      state.rangePreview.speed = cfg.muzzleVelocityMps;
+      state.rangePreview.dragK = cfg.dragModel === 'vacuum' ? 0 : cfg.dragPerMeter;
+      state.rangePreview.maxDistance = Math.max(
+        Math.min(MAX_RANGE_PREVIEW_DISTANCE, cfg.maxRangeM),
+        state.rangePreview.maxDistance
+      );
+      setRangePreviewOpen(true);
+      if (state.rangePreview.distance === 0) {
+        const jumpD = Math.min(state.rangePreview.maxDistance, Math.max(cfg.minRangeM, 800));
+        setPreviewDistance(jumpD);
+        state.rangePreview.playing = true;
+      }
+      syncRangePreviewUI();
+      if (state.rangePreview.playing) scheduleFrame();
+      requestRender();
+    });
+
+    updateBallisticGenModeUI();
+    updateBallisticGenPreviewSummary();
+  }
+
+  // =========================================================================
   // Boot
   // =========================================================================
   syncThemeColorsFromCss();
   initUI();
   initRadialAndPreviewControls();
   initHudPresetControls();
+  initBallisticGeneratorControls();
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas);
   window.addEventListener('scroll', refreshCanvasRect, true);
