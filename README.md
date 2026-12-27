@@ -49,7 +49,7 @@ Double-click **`index.html`** directly in Chrome, Edge, Brave, Firefox, or Opera
 ### Option C: Online / GitHub Pages Hosting
 Because the editor runs 100% client-side in HTML5/CSS/JS, you can host the folder directly on **GitHub Pages** (an empty `.nojekyll` file is already included so static files are served directly).
 - Reference images and `.blk` files stay strictly on the visitor's computer and are never uploaded anywhere.
-- When accessed over `http://` or `https://`, `index.html` automatically appends a cache-busting query timestamp (`?v=<timestamp>`) to `styles.css`, `presets.js`, `blk-parser.js`, `color-dots-engine.js`, and `app.js` so visitors always receive the latest version on a normal refresh. *(Note: run `sync-sights.ps1` before pushing if you add new files inside `sights/`).*
+- When accessed over `http://` or `https://`, `index.html` automatically appends a cache-busting query timestamp (`?v=<timestamp>`) to `styles.css`, `presets.js`, `blk-parser.js`, `color-dots-engine.js`, `ballistic-gen.js`, and `app.js` so visitors always receive the latest version on a normal refresh. *(Note: run `sync-sights.ps1` before pushing if you add new files inside `sights/`).*
 
 ---
 
@@ -60,6 +60,7 @@ Because the editor runs 100% client-side in HTML5/CSS/JS, you can host the folde
 | **`index.html`** | Studio layout (top bar, viewport stage bar, left toolbar with bottom Perf toggle, center canvas with top-left Active Tool Options widget, bottom-left telemetry overlay & floating HUD, right inspector panels, Raw `.blk` & Quick Guide modals) and web cache-busting loader. |
 | **`styles.css`** | Dark optical-instrument stylesheet (`Geist` & `Geist Mono`, CSS token architecture, tabular numeric styling, and responsive narrow-viewport layout). |
 | **`app.js`** | Multi-tier GPU-composited Canvas 2D engine (overscanned vector cache + persistent selection layer + flattened scene cache), TypedArray geometry cache, spatial hash grid for snapping/hit-testing/erasing, toggleable **`Perf`** telemetry overlay, 13 drawing/CAD tools (including Region Shade & Fill and Precision Slice Eraser), Sight Optimizer, Multi-Mode Image Auto-Tracer & Color Dot Mosaic controller, undo/redo history, compact `localStorage` autosave recovery, 4K PNG exporter, `.zip` `UserSights/` packager, and folder linking. |
+| **`ballistic-gen.js`** | Clean-room point-mass exterior ballistics solver (RK4 quadratic air drag & zero-drag parabolic model) and procedural generator for stadiametric funnels, moving-target lead ladders, ballistic drop ladders, and linear-scroll `moveRadial` rangefinders. |
 | **`color-dots-engine.js`** | Clean-room 3-phase residual-error circle-packing optimizer (`undercoat` variance quadtree, `refine` error-tournament tile search + coordinate pattern search, and `silhouette` alpha sealing) plus calibrated `WT_TEXT_METRICS` for War Thunder `symbols_skyquake.ttf` glyphs (`┒`, `┪`, `┃`). |
 | **`color-dots-worker.js`** | Background Web Worker wrapper for `color-dots-engine.js` over HTTP(S) (automatically falls back to frame-chunked main-thread execution on `file://`). |
 | **`blk-parser.js`** | Fast zero-overhead War Thunder `.blk` parser, static sight/HUD geometry synthesizer, per-text `color:c` / `highlight:b=no` support, and dual-format serializer (classic custom sights and `tank_sight_presets` HUD files). |
@@ -225,6 +226,15 @@ Create and edit historical TZF-style or modern circular rotating rangefinder sig
 - **Range Marks Generator**: Set **`Step`**, **`Max`**, and **`Labels`** interval and click **`Generate Distance Marks`** to populate `crosshair_distances`.
 - **`Add Index Pointer`** & **`Bake to Editable Shapes`**: Drop a fixed 12 o'clock aiming triangle pointer or bake any native radial scale into individual editable `moveRadial:b=yes` vector primitives.
 
+### Ballistic & Stadiametric Generator
+Generate editable War Thunder reticle geometry (`thousandth:b=true`) from standard point-mass exterior ballistics (RK4 quadratic air drag or zero-drag parabolic model) and angular mil trigonometry:
+- **4 Generator Modes**:
+  - **`Stadiametric Funnel`**: Ballistic-drop width funnel (`move:b=true`), PSO-style target height curve, or standalone offset width funnel with configurable target Width / Length / Height (m), optional broadside length marks, and connecting curves.
+  - **`Moving-Target Lead Ladder`**: Ballistic lead tree (range × speed) or horizontal lead ticks at a reference range with configurable target speed (km/h), optional 50% speed ticks, and connecting curves.
+  - **`Ballistic Drop Ladder`**: Custom `move:b=true` drop ladder with **Horizontal Bars**, **Aiming Chevrons (`^`)**, **Range Dots (`drawCircles`)**, or **Open-Center Brackets**, plus optional center spine and impact velocity labels.
+  - **`Linear-Scroll Rangefinder (moveRadial)`**: Distant-pivot linear-motion bracket scale (`moveRadial:b=yes`, `radialCenter` offset by `-50000` mils) calibrated so zeroing to range *R* translates each bracket cleanly into the static central aiming gate.
+- **Shell Ballistics & Utilities**: 7 shell archetypes (`APFSDS`, `APDS`, `APCBC/APHE`, `HEAT-FS`, `HE`, `Low-Velocity Howitzer`, `Autocannon`), drag coefficient estimator (`caliber / mass / Cd → Compute k`), live 1000 m telemetry readout, **Replace Last** / **Undo Generated**, and **Preview in Range Sim**.
+
 ---
 
 ### Panel 3: Tank Sight Preset (HUD)
@@ -361,6 +371,8 @@ Maps directly to War Thunder's top-level `.blk` header properties and blocks:
 - **`NVG Color` (`crosshairNvColor:c`)** + Alpha (`0–255`): Night-vision optic reticle color and opacity in `NVG` mode.
 - **`Thermal Color` (`crosshairThermalColor:c`)** + Alpha (`0–255`): Thermal sight reticle color and opacity in `Thermal` mode.
 - **`Dist Offset` (`shotDistScaleOffset:i`)**: Horizontal pixel/scale offset for the ballistic distance scale (synced with Panel 3).
+- **`Classic Rangefinder & Ally Readout (CDK)`**: Direct controls for **`RF in mils` (`rangefinderUseThousandth:b`)**, **`Additional Ticks` (`drawAdditionalLines:b`)**, **`RF Offset X / Y` (`rangefinderHorizontalOffset:r` / `rangefinderVerticalOffset:r`)**, **`RF Text Scale` (`rangefinderTextScale:r`)**, **`RF Bar Fill` / `RF Bar Bg` (`rangefinderProgressBarColor1:c` / `rangefinderProgressBarColor2:c`)** with alpha sliders, **`Ally Offset X / Y` (`detectAllyOffset:p2`)**, **`Ally Text Scale` (`detectAllyTextScale:r`)**, and **`Range Readout X / Y` (`distanceCorrectionPos:p2`)**. Live preview renders in **Range Preview** when no modern HUD preset `rangefinder` widget is shown.
+- **`Classic Scale Notch Sizes (CDK)`**: Collapsible disclosure exposing **`crosshairHorVertSize:p2`**, **`crosshairDistHorSizeMain:p2`**, and **`crosshairDistHorSizeAdditional:p2`**.
 - **`matchExpClass (all_tanks)`**: Checkboxes for **`Tanks / MBT` (`exp_tank`)**, **`Heavy Tanks` (`exp_heavy_tank`)**, **`Tank Destroyers` (`exp_tank_destroyer`)**, and **`SPAA` (`exp_SPAA`)**. Included by default on blank and exported classic `.blk` files so sights work in `UserSights/all_tanks/` as well as vehicle-specific folders.
 - **Preserved Advanced Properties**: Top-level blocks (`crosshair_distances`, `crosshair_hor_ranges`, `reticle`, HUD blocks) and CDK per-element radial properties (`moveRadial:b`, `radialCenter:p2`, `radialAngle:r`, `radialMoveSpeed:r`, `center:b`) found in existing `.blk` files are parsed and preserved cleanly on export.
 

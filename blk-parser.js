@@ -509,6 +509,14 @@
         fontSize: 0.7
       },
       crosshairHorVertSize: [3, 2],
+      rangefinderProgressBarColor1: { r: 0, g: 255, b: 0, a: 64 },
+      rangefinderProgressBarColor2: { r: 255, g: 255, b: 255, a: 64 },
+      rangefinderTextScale: 0.7,
+      rangefinderUseThousandth: false,
+      rangefinderVerticalOffset: 0.1,
+      rangefinderHorizontalOffset: 5,
+      detectAllyTextScale: 0.7,
+      detectAllyOffset: [4, 0.05],
       crosshairDistHorSizeMain: [0.03, 0.02],
       crosshairDistHorSizeAdditional: [0.005, 0.003],
       distanceCorrectionPos: [-0.26, -0.05],
@@ -1283,6 +1291,40 @@
         if (v.length >= 2) header.crosshairHorVertSize = [v[0], v[1]];
         break;
       }
+      case 'rangefinderProgressBarColor1':
+        header.rangefinderProgressBarColor1 = parseColor(prop.rawValue, header.rangefinderProgressBarColor1);
+        break;
+      case 'rangefinderProgressBarColor2':
+        header.rangefinderProgressBarColor2 = parseColor(prop.rawValue, header.rangefinderProgressBarColor2);
+        break;
+      case 'rangefinderTextScale': {
+        const v = parseFloat(prop.rawValue);
+        if (Number.isFinite(v)) header.rangefinderTextScale = v;
+        break;
+      }
+      case 'rangefinderUseThousandth':
+        header.rangefinderUseThousandth = parseBool(prop.rawValue);
+        break;
+      case 'rangefinderVerticalOffset': {
+        const v = parseFloat(prop.rawValue);
+        if (Number.isFinite(v)) header.rangefinderVerticalOffset = v;
+        break;
+      }
+      case 'rangefinderHorizontalOffset': {
+        const v = parseFloat(prop.rawValue);
+        if (Number.isFinite(v)) header.rangefinderHorizontalOffset = v;
+        break;
+      }
+      case 'detectAllyTextScale': {
+        const v = parseFloat(prop.rawValue);
+        if (Number.isFinite(v)) header.detectAllyTextScale = v;
+        break;
+      }
+      case 'detectAllyOffset': {
+        const v = parseNums(prop.rawValue);
+        if (v.length >= 2) header.detectAllyOffset = [v[0], v[1]];
+        break;
+      }
       case 'crosshairDistHorSizeMain': {
         const v = parseNums(prop.rawValue);
         if (v.length >= 2) header.crosshairDistHorSizeMain = [v[0], v[1]];
@@ -1612,15 +1654,15 @@
     if (missingClassicHeader) {
       const defaults = [
         ['thousandth', 't', quoteStr(h.thousandthMode || 'ussr')],
-        ['crosshairHorVertSize', 'p2', '3, 2'],
-        ['rangefinderProgressBarColor1', 'c', '0, 255, 0, 64'],
-        ['rangefinderProgressBarColor2', 'c', '255, 255, 255, 64'],
-        ['rangefinderTextScale', 'r', '0.7'],
-        ['rangefinderUseThousandth', 'b', 'no'],
-        ['rangefinderVerticalOffset', 'r', '0.1'],
-        ['rangefinderHorizontalOffset', 'r', '5'],
-        ['detectAllyTextScale', 'r', '0.7'],
-        ['detectAllyOffset', 'p2', '4, 0.05'],
+        ['crosshairHorVertSize', 'p2', p2Str(h.crosshairHorVertSize, 3, 2)],
+        ['rangefinderProgressBarColor1', 'c', formatColor(h.rangefinderProgressBarColor1, { r: 0, g: 255, b: 0, a: 64 })],
+        ['rangefinderProgressBarColor2', 'c', formatColor(h.rangefinderProgressBarColor2, { r: 255, g: 255, b: 255, a: 64 })],
+        ['rangefinderTextScale', 'r', formatNum(h.rangefinderTextScale ?? 0.7)],
+        ['rangefinderUseThousandth', 'b', h.rangefinderUseThousandth ? 'yes' : 'no'],
+        ['rangefinderVerticalOffset', 'r', formatNum(h.rangefinderVerticalOffset ?? 0.1)],
+        ['rangefinderHorizontalOffset', 'r', formatNum(h.rangefinderHorizontalOffset ?? 5)],
+        ['detectAllyTextScale', 'r', formatNum(h.detectAllyTextScale ?? 0.7)],
+        ['detectAllyOffset', 'p2', p2Str(h.detectAllyOffset, 4, 0.05)],
         ['fontSizeMult', 'r', formatNum(h.fontSizeMult ?? 1)],
         ['lineSizeMult', 'r', formatNum(h.lineSizeMult ?? 1)],
         ['drawCentralLineVert', 'b', h.drawCentralLineVert ? 'yes' : 'no'],
@@ -1631,7 +1673,7 @@
         ['crosshairLightColor', 'c', formatColor(h.crosshairLightColor)],
         ['crosshairDistHorSizeMain', 'p2', p2Str(h.crosshairDistHorSizeMain, 0.03, 0.02)],
         ['crosshairDistHorSizeAdditional', 'p2', p2Str(h.crosshairDistHorSizeAdditional, 0.005, 0.003)],
-        ['distanceCorrectionPos', 'p2', '-0.26, -0.05'],
+        ['distanceCorrectionPos', 'p2', p2Str(h.distanceCorrectionPos, -0.26, -0.05)],
         ['drawDistanceCorrection', 'b', h.drawDistanceCorrection !== false ? 'yes' : 'no']
       ];
       for (const [k, t, v] of defaults) {
@@ -1643,6 +1685,15 @@
 
     const managed = [
       ['thousandth', 't', quoteStr(h.thousandthMode || 'ussr')],
+      ['crosshairHorVertSize', 'p2', p2Str(h.crosshairHorVertSize, 3, 2)],
+      ['rangefinderProgressBarColor1', 'c', formatColor(h.rangefinderProgressBarColor1, { r: 0, g: 255, b: 0, a: 64 })],
+      ['rangefinderProgressBarColor2', 'c', formatColor(h.rangefinderProgressBarColor2, { r: 255, g: 255, b: 255, a: 64 })],
+      ['rangefinderTextScale', 'r', formatNum(h.rangefinderTextScale ?? 0.7)],
+      ['rangefinderUseThousandth', 'b', h.rangefinderUseThousandth ? 'yes' : 'no'],
+      ['rangefinderVerticalOffset', 'r', formatNum(h.rangefinderVerticalOffset ?? 0.1)],
+      ['rangefinderHorizontalOffset', 'r', formatNum(h.rangefinderHorizontalOffset ?? 5)],
+      ['detectAllyTextScale', 'r', formatNum(h.detectAllyTextScale ?? 0.7)],
+      ['detectAllyOffset', 'p2', p2Str(h.detectAllyOffset, 4, 0.05)],
       ['fontSizeMult', 'r', formatNum(h.fontSizeMult)],
       ['lineSizeMult', 'r', formatNum(h.lineSizeMult)],
       ['drawCentralLineVert', 'b', h.drawCentralLineVert ? 'yes' : 'no'],
@@ -1651,6 +1702,7 @@
       ['useSmoothEdge', 'b', h.useSmoothEdge ? 'yes' : 'no'],
       ['applyCorrectionToGun', 'b', h.applyCorrectionToGun !== false ? 'yes' : 'no'],
       ['drawDistanceCorrection', 'b', h.drawDistanceCorrection ? 'yes' : 'no'],
+      ['distanceCorrectionPos', 'p2', p2Str(h.distanceCorrectionPos, -0.26, -0.05)],
       ['crosshairColor', 'c', formatColor(h.crosshairColor)],
       ['crosshairLightColor', 'c', formatColor(h.crosshairLightColor)],
       ['shotDistScaleOffset', 'i', String(Math.round(h.shotDistScaleOffset || 0))],
